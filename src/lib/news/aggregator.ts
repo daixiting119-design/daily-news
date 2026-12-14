@@ -1,5 +1,13 @@
 import { DailyFeedPayload } from "../types";
 import {
+  getFallbackEconomyPolicies,
+  getFallbackGlobalHotTop3,
+  getFallbackMoviesByType,
+  getFallbackMusicReleases,
+  getFallbackTechNews,
+  getFallbackWeiboTop10,
+} from "./fallback";
+import {
   fetchEconomyPolicyNews,
   fetchGlobalHotTop3,
   fetchMoviesDoubanTop5,
@@ -57,6 +65,77 @@ function getChinaDateContext() {
     dayOfYear,
     edition: `第 ${issueNumber} 期`,
   };
+}
+
+export function getInstantOrCachedFeed(): {
+  feed: DailyFeedPayload;
+  needsLiveSync: boolean;
+} {
+  if (memoryCache && Date.now() < memoryCache.expiresAt) {
+    return { feed: memoryCache.payload, needsLiveSync: false };
+  }
+
+  const ctx = getChinaDateContext();
+  const painting = getDailyPainting(ctx.dayOfYear);
+  const moviesByType = getFallbackMoviesByType(ctx.monthSlug);
+  const allTop5 = [
+    ...moviesByType["电影"],
+    ...moviesByType["电视剧"],
+    ...moviesByType["动漫"],
+  ]
+    .sort((a, b) => b.doubanScore - a.doubanScore)
+    .slice(0, 5)
+    .map((item, idx) => ({ ...item, rank: idx + 1 }));
+
+  const feed: DailyFeedPayload = {
+    date: ctx.date,
+    displayDate: ctx.displayDate,
+    weekday: ctx.weekday,
+    edition: ctx.edition,
+    updatedAt: ctx.iso,
+    monthLabel: ctx.monthLabel,
+    liveCategoriesCount: 1,
+    categories: {
+      tech: {
+        items: getFallbackTechNews(ctx.iso),
+        sourceStatus: "fallback",
+        fetchedFrom: "AI 前沿极速缓存",
+      },
+      weibo: {
+        items: getFallbackWeiboTop10(ctx.iso),
+        sourceStatus: "fallback",
+        fetchedFrom: "微博热搜极速缓存",
+      },
+      global: {
+        items: getFallbackGlobalHotTop3(),
+        sourceStatus: "fallback",
+        fetchedFrom: "全球热帖极速缓存",
+      },
+      economy: {
+        items: getFallbackEconomyPolicies(ctx.iso),
+        sourceStatus: "fallback",
+        fetchedFrom: "国内经济极速缓存",
+      },
+      music: {
+        items: getFallbackMusicReleases(ctx.date),
+        sourceStatus: "fallback",
+        fetchedFrom: "音乐新声极速缓存",
+      },
+      movies: {
+        allTop5,
+        byType: moviesByType,
+        sourceStatus: "fallback",
+        fetchedFrom: "当月影视极速缓存",
+      },
+      aesthetics: {
+        painting,
+        sourceStatus: "live",
+        fetchedFrom: "大都会艺术博物馆开放馆藏 · 每日一画",
+      },
+    },
+  };
+
+  return { feed, needsLiveSync: true };
 }
 
 export async function getDailyFeed(forceRefresh = false): Promise<DailyFeedPayload> {

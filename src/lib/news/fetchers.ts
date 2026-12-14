@@ -49,7 +49,7 @@ export async function fetchTechAiNews(todayIso: string): Promise<{
   ];
 
   const rssResults = await Promise.all(
-    rssUrls.map((url) => fetchRssFeed(url, "AI 科技资讯", 5000))
+    rssUrls.map((url) => fetchRssFeed(url, "AI 科技资讯", 2200))
   );
 
   const rawItems: TechNewsItem[] = [];
@@ -157,19 +157,19 @@ async function fetchTop3HnCommentsForStory(
   try {
     const storyRes = await fetchWithTimeout(
       `https://hacker-news.firebaseio.com/v0/item/${encodeURIComponent(storyId)}.json`,
-      4500
+      1800
     );
     if (storyRes.ok) {
       const storyJson = (await storyRes.json()) as FirebaseHnItem | null;
       const kidIds = Array.isArray(storyJson?.kids)
-        ? storyJson.kids.slice(0, 8)
+        ? storyJson.kids.slice(0, 5)
         : [];
       if (kidIds.length > 0) {
         const kidItems = await Promise.all(
           kidIds.map((kid) =>
             fetchWithTimeout(
               `https://hacker-news.firebaseio.com/v0/item/${kid}.json`,
-              4000
+              1600
             )
               .then((r) => (r.ok ? (r.json() as Promise<FirebaseHnItem>) : null))
               .catch(() => null)
@@ -190,7 +190,7 @@ async function fetchTop3HnCommentsForStory(
             return {
               id: `hn-c-${c.id}`,
               author: String(c.by || "匿名用户"),
-              text: clean.length > 240 ? `${clean.slice(0, 240)}...` : clean,
+              text: clean.length > 200 ? `${clean.slice(0, 200)}...` : clean,
               replyCount: Array.isArray(c.kids) ? c.kids.length : 0,
             };
           });
@@ -198,43 +198,7 @@ async function fetchTop3HnCommentsForStory(
       }
     }
   } catch {
-    // fall through to Algolia comments search
-  }
-
-  // Secondary: Algolia comment search
-  try {
-    const algRes = await fetchWithTimeout(
-      `https://hn.algolia.com/api/v1/search?tags=comment,story_${encodeURIComponent(storyId)}&hitsPerPage=10`,
-      4500
-    );
-    if (algRes.ok) {
-      const algJson = (await algRes.json()) as {
-        hits?: Array<{
-          objectID: string;
-          author?: string;
-          comment_text?: string;
-          parent_id?: number;
-        }>;
-      };
-      const topLevel = (algJson.hits ?? [])
-        .filter((h) => String(h.parent_id) === String(storyId) && h.comment_text)
-        .slice(0, 3);
-      const pool =
-        topLevel.length > 0 ? topLevel : (algJson.hits ?? []).slice(0, 3);
-      return pool
-        .map((h) => {
-          const clean = stripHtml(String(h.comment_text ?? ""));
-          return {
-            id: `hn-c-${h.objectID}`,
-            author: String(h.author || "匿名用户"),
-            text: clean.length > 240 ? `${clean.slice(0, 240)}...` : clean,
-            replyCount: 0,
-          };
-        })
-        .filter((c) => c.text.length >= 8);
-    }
-  } catch {
-    // ignore
+    // fall through
   }
 
   return [];
@@ -247,8 +211,8 @@ export async function fetchGlobalHotTop3(): Promise<{
 }> {
   try {
     const frontRes = await fetchWithTimeout(
-      "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=15",
-      5000
+      "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=10",
+      2200
     );
     if (!frontRes.ok) throw new Error("HN front_page failed");
     const frontJson = (await frontRes.json()) as {
@@ -269,34 +233,48 @@ export async function fetchGlobalHotTop3(): Promise<{
 
     if (hits.length === 0) throw new Error("No HN hits");
 
-    // Fetch top 3 comments for each of the 3 hottest posts
+    // Fetch top 3 comments for each of the 3 hottest posts in parallel
     const commentsPerPost = await Promise.all(
       hits.map((h) => fetchTop3HnCommentsForStory(String(h.objectID)))
     );
 
-    // Translate sequentially per post using batch helper to avoid worker IP rate limits
-    const posts: GlobalHotPostItem[] = [];
-    for (let idx = 0; idx < hits.length; idx++) {
-      const hit = hits[idx];
+    // Single fast translation attempt across all posts+comments; client hydrates any remainder
+    const allStrings: string[] = [];
+    const indexMap: Array<{ postIdx: number; commentIdx: number }> = [];
+    hits.forEach((hit, postIdx) => {
+      allStrings.push(String(hit.title));
+      indexMap.push({ postIdx, commentIdx: -1 });
+      (commentsPerPost[postIdx] ?? []).forEach((c, commentIdx) => {
+        allStrings.push(c.text);
+        indexMap.push({ postIdx, commentIdx });
+      });
+    });
+
+    const translatedAll = await translateBatchToChinese(allStrings);
+
+    const posts: GlobalHotPostItem[] = hits.map((hit, idx) => {
       const rawComments = commentsPerPost[idx] ?? [];
+      const titleSlot = indexMap.findIndex(
+        (m) => m.postIdx === idx && m.commentIdx === -1
+      );
       const originalTitle = String(hit.title);
+      const cnTitle = (titleSlot >= 0 ? translatedAll[titleSlot] : "") || originalTitle;
 
-      const translated = await translateBatchToChinese([
-        originalTitle,
-        ...rawComments.map((c) => c.text),
-      ]);
-
-      const cnTitle = translated[0] || originalTitle;
-      const topComments: GlobalHotComment[] = rawComments.map((c, cIdx) => ({
-        id: c.id,
-        author: c.author,
-        text: translated[cIdx + 1] || c.text,
-        replyCount: c.replyCount,
-      }));
+      const topComments: GlobalHotComment[] = rawComments.map((c, cIdx) => {
+        const cSlot = indexMap.findIndex(
+          (m) => m.postIdx === idx && m.commentIdx === cIdx
+        );
+        return {
+          id: c.id,
+          author: c.author,
+          text: (cSlot >= 0 ? translatedAll[cSlot] : "") || c.text,
+          replyCount: c.replyCount,
+        };
+      });
 
       const discussionUrl = `https://news.ycombinator.com/item?id=${encodeURIComponent(hit.objectID)}`;
 
-      posts.push({
+      return {
         id: `gh-hn-${hit.objectID}`,
         rank: idx + 1,
         title: cnTitle,
@@ -309,13 +287,13 @@ export async function fetchGlobalHotTop3(): Promise<{
         discussionUrl,
         topComments,
         isLive: true,
-      });
-    }
+      };
+    });
 
     return {
       items: posts,
       sourceStatus: "live",
-      fetchedFrom: "Hacker News 今日前三热帖 + 前三热评（自动中译）",
+      fetchedFrom: "Hacker News 今日前三热帖 + 前三热评",
     };
   } catch {
     return {
@@ -335,7 +313,7 @@ export async function fetchWeiboHotTop10(todayIso: string): Promise<{
   try {
     const res = await fetchWithTimeout(
       "https://weibo.com/ajax/side/hotSearch",
-      5000,
+      2200,
       {
         Referer: "https://weibo.com/",
         "X-Requested-With": "XMLHttpRequest",
@@ -413,7 +391,7 @@ export async function fetchWeiboHotTop10(todayIso: string): Promise<{
   const rssEntries = await fetchRssFeed(
     buildGoogleNewsRssUrl("微博热搜 热点 OR 社会 OR 财经 OR 娱乐 when:2d"),
     "微博综合热搜",
-    5000
+    2200
   );
   const deduped = dedupeByTitle(rssEntries).slice(0, 10);
   if (deduped.length >= 6) {
@@ -465,7 +443,7 @@ export async function fetchEconomyPolicyNews(todayIso: string): Promise<{
   ];
 
   const batches = await Promise.all(
-    urls.map((u) => fetchRssFeed(u, "国内政策财经", 5500))
+    urls.map((u) => fetchRssFeed(u, "国内政策财经", 2200))
   );
   const flat = batches.flat();
 
@@ -514,107 +492,7 @@ export async function fetchEconomyPolicyNews(todayIso: string): Promise<{
   };
 }
 
-// 4. 音乐资讯（只保留每日新专辑/新歌曲，并附带 iTunes/Apple 官方 30s 在线试听音频）
-interface ItunesLookupTrack {
-  wrapperType?: string;
-  trackId?: number;
-  collectionId?: number;
-  trackName?: string;
-  artistName?: string;
-  previewUrl?: string;
-  artworkUrl100?: string;
-  collectionViewUrl?: string;
-  trackViewUrl?: string;
-}
-
-async function attachPlayablePreviews(items: MusicReleaseItem[]): Promise<MusicReleaseItem[]> {
-  // 1) Batch lookup by Apple Music IDs where available
-  const appleIds = items
-    .map((m) => {
-      const match = m.id.match(/^music-am-(\d+)$/);
-      return match ? match[1] : null;
-    })
-    .filter((id): id is string => Boolean(id));
-
-  const previewById = new Map<string, { previewUrl: string; trackName?: string }>();
-
-  if (appleIds.length > 0) {
-    try {
-      const lookupRes = await fetchWithTimeout(
-        `https://itunes.apple.com/lookup?id=${appleIds.join(",")}&entity=song&country=cn`,
-        5000
-      );
-      if (lookupRes.ok) {
-        const lookupJson = (await lookupRes.json()) as { results?: ItunesLookupTrack[] };
-        for (const r of lookupJson?.results ?? []) {
-          if (r.wrapperType === "track" && r.previewUrl) {
-            if (r.trackId && !previewById.has(String(r.trackId))) {
-              previewById.set(String(r.trackId), {
-                previewUrl: r.previewUrl,
-                trackName: r.trackName,
-              });
-            }
-            if (r.collectionId && !previewById.has(String(r.collectionId))) {
-              previewById.set(String(r.collectionId), {
-                previewUrl: r.previewUrl,
-                trackName: r.trackName,
-              });
-            }
-          }
-        }
-      }
-    } catch {
-      // ignore lookup error
-    }
-  }
-
-  // 2) For any item still missing a previewUrl (e.g. RSS or fallback items), search iTunes CN by artist + title
-  const enriched = await Promise.all(
-    items.map(async (item) => {
-      const match = item.id.match(/^music-am-(\d+)$/);
-      const found = match ? previewById.get(match[1]) : undefined;
-      if (found) {
-        return {
-          ...item,
-          previewUrl: found.previewUrl,
-          previewTrackName: found.trackName,
-        };
-      }
-
-      if (item.previewUrl) return item;
-
-      try {
-        const cleanTitle = item.title.replace(/[《》]/g, "").split(" ")[0];
-        const term = `${item.artist} ${cleanTitle}`.trim();
-        const searchRes = await fetchWithTimeout(
-          `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&country=cn&media=music&entity=song&limit=1`,
-          3500
-        );
-        if (searchRes.ok) {
-          const sj = (await searchRes.json()) as { results?: ItunesLookupTrack[] };
-          const track = sj?.results?.[0];
-          if (track?.previewUrl) {
-            return {
-              ...item,
-              previewUrl: track.previewUrl,
-              previewTrackName: track.trackName ?? cleanTitle,
-              coverUrl:
-                item.coverUrl ??
-                track.artworkUrl100?.replace("100x100bb", "300x300bb"),
-            };
-          }
-        }
-      } catch {
-        // ignore search error
-      }
-
-      return item;
-    })
-  );
-
-  return enriched;
-}
-
+// 4. 音乐资讯（只保留每日新专辑/新歌曲；试听音频由浏览器端直连 Apple 接口补全，避免服务端边缘限流拖慢首屏）
 export async function fetchMusicNewReleases(
   todayDate: string,
   year = todayDate.slice(0, 4)
@@ -625,47 +503,22 @@ export async function fetchMusicNewReleases(
 }> {
   const collected: MusicReleaseItem[] = [];
 
-  const [
-    cnAlbumsRes,
-    cnSongsRes,
-    hkAlbumsRes,
-    hkSongsRes,
-    twAlbumsRes,
-    twSongsRes,
-  ] = await Promise.all([
+  const [cnAlbumsRes, hkSongsRes, twAlbumsRes] = await Promise.all([
     fetchWithTimeout(
       "https://rss.marketingtools.apple.com/api/v2/cn/music/most-played/25/albums.json",
-      5000
-    )
-      .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null),
-    fetchWithTimeout(
-      "https://rss.marketingtools.apple.com/api/v2/cn/music/most-played/25/songs.json",
-      5000
-    )
-      .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null),
-    fetchWithTimeout(
-      "https://rss.marketingtools.apple.com/api/v2/hk/music/most-played/25/albums.json",
-      5000
+      2200
     )
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
     fetchWithTimeout(
       "https://rss.marketingtools.apple.com/api/v2/hk/music/most-played/25/songs.json",
-      5000
+      2200
     )
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
     fetchWithTimeout(
       "https://rss.marketingtools.apple.com/api/v2/tw/music/most-played/25/albums.json",
-      5000
-    )
-      .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null),
-    fetchWithTimeout(
-      "https://rss.marketingtools.apple.com/api/v2/tw/music/most-played/25/songs.json",
-      5000
+      2200
     )
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
@@ -681,7 +534,6 @@ export async function fetchMusicNewReleases(
     )?.feed?.results;
     if (!Array.isArray(results)) return;
 
-    // Prefer current-year releases so old classic songs don't appear in daily new releases
     const currentYearOnly = results.filter((x) =>
       String(x.releaseDate ?? "").startsWith(year)
     );
@@ -695,7 +547,6 @@ export async function fetchMusicNewReleases(
       const name = String(item.name ?? "").trim();
       const artist = String(item.artistName ?? "未知音乐人").trim();
       if (!name) continue;
-      // Skip live tour recordings if purely concert audio unless album release
       const isEp = /\bep\b|- ep/i.test(name);
       const releaseType: MusicReleaseItem["releaseType"] = isEp
         ? "EP"
@@ -728,30 +579,23 @@ export async function fetchMusicNewReleases(
   };
 
   parseAppleList(cnAlbumsRes, "新专辑", "Apple Music 中国区");
-  parseAppleList(cnSongsRes, "新单曲", "Apple Music 中国区");
-  parseAppleList(hkAlbumsRes, "新专辑", "Apple Music 港台新碟");
   parseAppleList(hkSongsRes, "新单曲", "Apple Music 港台新歌");
   parseAppleList(twAlbumsRes, "新专辑", "Apple Music 华语新碟");
-  parseAppleList(twSongsRes, "新单曲", "Apple Music 华语新歌");
 
   const deduped = dedupeByTitle(collected)
     .sort((a, b) => b.releaseDate.localeCompare(a.releaseDate))
     .slice(0, 9);
 
   if (deduped.length >= 3) {
-    const withAudio = await attachPlayablePreviews(deduped);
     return {
-      items: withAudio,
+      items: deduped,
       sourceStatus: "live",
       fetchedFrom: "Apple Music 新歌新碟榜（支持在线试听）",
     };
   }
 
-  const fallbackWithAudio = await attachPlayablePreviews(
-    getFallbackMusicReleases(todayDate)
-  );
   return {
-    items: fallbackWithAudio,
+    items: getFallbackMusicReleases(todayDate),
     sourceStatus: "fallback",
     fetchedFrom: "每日新专辑 / 新单曲精选源",
   };
@@ -787,10 +631,10 @@ async function fetchDoubanCurrentReleases(
   const yearNewUrl = `https://movie.douban.com/j/new_search_subjects?sort=R&range=1,10&tags=${encodeURIComponent(newSearchTag)}&start=0&year_range=${year},${year}`;
 
   const [timeRes, yearNewRes] = await Promise.all([
-    fetchWithTimeout(timeUrl, 5000, headers)
+    fetchWithTimeout(timeUrl, 2400, headers)
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
-    fetchWithTimeout(yearNewUrl, 5000, headers)
+    fetchWithTimeout(yearNewUrl, 2400, headers)
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
   ]);

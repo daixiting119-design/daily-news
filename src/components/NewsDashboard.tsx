@@ -46,10 +46,13 @@ const THEME_KEY = "daily-news-pulse:theme";
 
 export function NewsDashboard({
   initialFeed,
+  initialNeedsSync = false,
 }: {
   initialFeed: DailyFeedPayload;
+  initialNeedsSync?: boolean;
 }) {
   const [feed, setFeed] = useState<DailyFeedPayload>(initialFeed);
+  const [syncingLive, setSyncingLive] = useState(initialNeedsSync);
   const [activeTab, setActiveTab] = useState<ActiveTab>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [refreshing, setRefreshing] = useState(false);
@@ -78,6 +81,29 @@ export function NewsDashboard({
       // ignore
     }
   }, []);
+
+  // Non-blocking background sync of live news when SSR served the instant baseline shell
+  useEffect(() => {
+    if (!initialNeedsSync) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/news");
+        if (!res.ok) return;
+        const data = (await res.json()) as DailyFeedPayload;
+        if (!cancelled && data?.categories) {
+          setFeed(data);
+        }
+      } catch {
+        // keep instant baseline seamlessly
+      } finally {
+        if (!cancelled) setSyncingLive(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [initialNeedsSync]);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -535,8 +561,14 @@ export function NewsDashboard({
             <span>{feed.edition}</span>
             <span className="hidden sm:inline">·</span>
             <span className="hidden items-center gap-1.5 sm:inline-flex">
-              <span className="live-dot h-1.5 w-1.5 rounded-full bg-emerald-600" />
-              同步时间 {updatedTimeStr}（{feed.liveCategoriesCount}/7 板块实时）
+              <span
+                className={`live-dot h-1.5 w-1.5 rounded-full ${
+                  syncingLive ? "bg-amber-500" : "bg-emerald-600"
+                }`}
+              />
+              {syncingLive
+                ? "正在后台同步最新实时新闻..."
+                : `同步时间 ${updatedTimeStr}（${feed.liveCategoriesCount}/7 板块实时）`}
             </span>
           </div>
 

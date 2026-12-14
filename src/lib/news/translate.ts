@@ -11,7 +11,7 @@ export function hasChinese(text: string): boolean {
 
 async function callGoogleTranslate(text: string): Promise<string | null> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4000);
+  const timer = setTimeout(() => controller.abort(), 1800);
   try {
     const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=${encodeURIComponent(text.slice(0, 1400))}`;
     const res = await fetch(url, {
@@ -40,7 +40,7 @@ async function callGoogleTranslate(text: string): Promise<string | null> {
 
 async function callMyMemoryTranslate(text: string): Promise<string | null> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4500);
+  const timer = setTimeout(() => controller.abort(), 1800);
   try {
     const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 480))}&langpair=en|zh-CN`;
     const res = await fetch(url, { signal: controller.signal });
@@ -96,10 +96,6 @@ export async function translateBatchToChinese(
     }
   }
 
-  // Fallback sequentially (avoids burst rate limiting)
-  const out: string[] = [];
-  for (const t of texts) {
-    out.push(await translateToChinese(t));
-  }
-  return out;
+  // Fast fail on server: browser-side hydration translates remaining items via user IP
+  return texts;
 }

@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
           "Content-Type": "text/markdown; charset=utf-8",
           "Cache-Control": forceRefresh
             ? "no-store"
-            : "s-maxage=900, stale-while-revalidate=1800",
+            : "public, max-age=180, s-maxage=900, stale-while-revalidate=3600",
         },
       });
     }
@@ -32,7 +32,7 @@ export async function GET(request: NextRequest) {
       headers: {
         "Cache-Control": forceRefresh
           ? "no-store"
-          : "s-maxage=900, stale-while-revalidate=1800",
+          : "public, max-age=180, s-maxage=900, stale-while-revalidate=3600",
       },
     });
   } catch (error) {

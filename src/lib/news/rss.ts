@@ -24,7 +24,7 @@ const DEFAULT_HEADERS: Record<string, string> = {
 
 export async function fetchWithTimeout(
   url: string,
-  timeoutMs = 5500,
+  timeoutMs = 2200,
   extraHeaders?: Record<string, string>
 ): Promise<Response> {
   const controller = new AbortController();
@@ -43,7 +43,7 @@ export async function fetchWithTimeout(
 export async function fetchRssFeed(
   url: string,
   fallbackSource = "新闻源",
-  timeoutMs = 5500
+  timeoutMs = 2200
 ): Promise<RssEntry[]> {
   try {
     const res = await fetchWithTimeout(url, timeoutMs);
