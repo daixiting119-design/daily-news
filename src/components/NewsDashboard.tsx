@@ -120,49 +120,63 @@ export function NewsDashboard({
     if (needed.length === 0) return;
 
     let cancelled = false;
-    const translateOne = async (text: string): Promise<string | null> => {
+
+    const translateViaGoogle = async (text: string): Promise<string | null> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2500);
       try {
         const res = await fetch(
-          `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=${encodeURIComponent(text.slice(0, 400))}`
+          `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=${encodeURIComponent(text.slice(0, 1500))}`,
+          { signal: controller.signal }
         );
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data?.[0])) {
-            const out = data[0]
-              .map((seg: unknown) => (Array.isArray(seg) ? String(seg[0] ?? "") : ""))
-              .join("")
-              .trim();
-            if (out && hasCn(out)) return out;
-          }
-        }
-      } catch {
-        // fallback below
-      }
-      try {
-        const res2 = await fetch(
-          `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 350))}&langpair=en|zh-CN`
-        );
-        if (res2.ok) {
-          const j = (await res2.json()) as {
-            responseData?: { translatedText?: string };
-          };
-          const out = j?.responseData?.translatedText?.trim();
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (Array.isArray(data?.[0])) {
+          const out = data[0]
+            .map((seg: unknown) => (Array.isArray(seg) ? String(seg[0] ?? "") : ""))
+            .join("")
+            .trim();
           if (out && hasCn(out)) return out;
         }
       } catch {
         // ignore
+      } finally {
+        clearTimeout(timer);
+      }
+      return null;
+    };
+
+    const translateViaMyMemory = async (text: string): Promise<string | null> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4000);
+      try {
+        const res = await fetch(
+          `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 350))}&langpair=en|zh-CN`,
+          { signal: controller.signal }
+        );
+        if (!res.ok) return null;
+        const j = (await res.json()) as {
+          responseStatus?: number;
+          responseData?: { translatedText?: string };
+        };
+        const out = j?.responseData?.translatedText?.trim();
+        if (out && j.responseStatus === 200 && hasCn(out)) return out;
+      } catch {
+        // ignore
+      } finally {
+        clearTimeout(timer);
       }
       return null;
     };
 
     (async () => {
       const updates: Record<string, string> = {};
-      // Try single batch request first via Google Translate (saves network calls)
+      // 1) Try a single batched Google Translate request first (1 request total)
       const sep = "\n|||\n";
       const joined = needed.map((x) => x.text.replace(/\r?\n/g, " ")).join(sep);
       let batchWorked = false;
       if (joined.length <= 1500) {
-        const batchOut = await translateOne(joined);
+        const batchOut = await translateViaGoogle(joined);
         if (batchOut) {
           const parts = batchOut.split(/\s*\|\|\|\s*/);
           if (parts.length === needed.length) {
@@ -174,11 +188,16 @@ export function NewsDashboard({
         }
       }
 
+      // 2) Fast parallel fallback via MyMemory (works directly in mainland China browsers)
       if (!batchWorked) {
-        for (const item of needed) {
-          const out = await translateOne(item.text);
-          if (out) updates[item.key] = out;
-        }
+        await Promise.all(
+          needed.map(async (item) => {
+            const out =
+              (await translateViaMyMemory(item.text)) ??
+              (await translateViaGoogle(item.text));
+            if (out) updates[item.key] = out;
+          })
+        );
       }
 
       if (!cancelled && Object.keys(updates).length > 0) {
