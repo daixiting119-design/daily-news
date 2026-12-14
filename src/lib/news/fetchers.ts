@@ -32,7 +32,7 @@ import {
   fetchRssFeed,
   fetchWithTimeout,
 } from "./rss";
-import { translateToChinese } from "./translate";
+import { translateBatchToChinese, translateToChinese } from "./translate";
 
 // 1. 科技资讯（主要是 AI 的前沿动态，全部翻译为中文）
 export async function fetchTechAiNews(todayIso: string): Promise<{
@@ -138,13 +138,103 @@ export async function fetchTechAiNews(todayIso: string): Promise<{
 }
 
 // 1b. 全球热帖（Hacker News 热度排名前三帖子 + 前三条热门评论，翻译成中文）
-interface HnCommentNode {
+interface FirebaseHnItem {
   id: number;
-  author?: string | null;
-  text?: string | null;
+  by?: string;
+  text?: string;
   deleted?: boolean;
-  points?: number | null;
-  children?: HnCommentNode[];
+  dead?: boolean;
+  kids?: number[];
+}
+
+async function fetchTop3HnCommentsForStory(
+  storyId: string
+): Promise<Array<{ id: string; author: string; text: string; replyCount: number }>> {
+  // Primary: Official HN Firebase API (returns exact HN top-ranked `kids` order, tiny JSON)
+  try {
+    const storyRes = await fetchWithTimeout(
+      `https://hacker-news.firebaseio.com/v0/item/${encodeURIComponent(storyId)}.json`,
+      4500
+    );
+    if (storyRes.ok) {
+      const storyJson = (await storyRes.json()) as FirebaseHnItem | null;
+      const kidIds = Array.isArray(storyJson?.kids)
+        ? storyJson.kids.slice(0, 8)
+        : [];
+      if (kidIds.length > 0) {
+        const kidItems = await Promise.all(
+          kidIds.map((kid) =>
+            fetchWithTimeout(
+              `https://hacker-news.firebaseio.com/v0/item/${kid}.json`,
+              4000
+            )
+              .then((r) => (r.ok ? (r.json() as Promise<FirebaseHnItem>) : null))
+              .catch(() => null)
+          )
+        );
+        const valid = kidItems
+          .filter(
+            (c): c is FirebaseHnItem =>
+              Boolean(c) &&
+              !c?.deleted &&
+              !c?.dead &&
+              typeof c?.text === "string" &&
+              stripHtml(String(c.text)).length >= 8
+          )
+          .slice(0, 3)
+          .map((c) => {
+            const clean = stripHtml(String(c.text));
+            return {
+              id: `hn-c-${c.id}`,
+              author: String(c.by || "匿名用户"),
+              text: clean.length > 240 ? `${clean.slice(0, 240)}...` : clean,
+              replyCount: Array.isArray(c.kids) ? c.kids.length : 0,
+            };
+          });
+        if (valid.length > 0) return valid;
+      }
+    }
+  } catch {
+    // fall through to Algolia comments search
+  }
+
+  // Secondary: Algolia comment search
+  try {
+    const algRes = await fetchWithTimeout(
+      `https://hn.algolia.com/api/v1/search?tags=comment,story_${encodeURIComponent(storyId)}&hitsPerPage=10`,
+      4500
+    );
+    if (algRes.ok) {
+      const algJson = (await algRes.json()) as {
+        hits?: Array<{
+          objectID: string;
+          author?: string;
+          comment_text?: string;
+          parent_id?: number;
+        }>;
+      };
+      const topLevel = (algJson.hits ?? [])
+        .filter((h) => String(h.parent_id) === String(storyId) && h.comment_text)
+        .slice(0, 3);
+      const pool =
+        topLevel.length > 0 ? topLevel : (algJson.hits ?? []).slice(0, 3);
+      return pool
+        .map((h) => {
+          const clean = stripHtml(String(h.comment_text ?? ""));
+          return {
+            id: `hn-c-${h.objectID}`,
+            author: String(h.author || "匿名用户"),
+            text: clean.length > 240 ? `${clean.slice(0, 240)}...` : clean,
+            replyCount: 0,
+          };
+        })
+        .filter((c) => c.text.length >= 8);
+    }
+  } catch {
+    // ignore
+  }
+
+  return [];
 }
 
 export async function fetchGlobalHotTop3(): Promise<{
@@ -176,77 +266,48 @@ export async function fetchGlobalHotTop3(): Promise<{
 
     if (hits.length === 0) throw new Error("No HN hits");
 
-    // Fetch comment trees for the top 3 hottest posts in parallel
-    const itemTrees = await Promise.all(
-      hits.map((h) =>
-        fetchWithTimeout(
-          `https://hn.algolia.com/api/v1/items/${encodeURIComponent(h.objectID)}`,
-          5000
-        )
-          .then((r) => (r.ok ? r.json() : null))
-          .catch(() => null)
-      )
+    // Fetch top 3 comments for each of the 3 hottest posts
+    const commentsPerPost = await Promise.all(
+      hits.map((h) => fetchTop3HnCommentsForStory(String(h.objectID)))
     );
 
-    const posts: GlobalHotPostItem[] = await Promise.all(
-      hits.map(async (hit, idx) => {
-        const tree = itemTrees[idx] as { children?: HnCommentNode[] } | null;
-        const rawChildren = Array.isArray(tree?.children) ? tree.children : [];
+    // Translate sequentially per post using batch helper to avoid worker IP rate limits
+    const posts: GlobalHotPostItem[] = [];
+    for (let idx = 0; idx < hits.length; idx++) {
+      const hit = hits[idx];
+      const rawComments = commentsPerPost[idx] ?? [];
+      const originalTitle = String(hit.title);
 
-        // Keep valid top-level comments, rank by reply engagement + HN top order
-        const validComments = rawChildren
-          .map((c, orderIdx) => ({
-            node: c,
-            cleanText: c?.text ? stripHtml(String(c.text)) : "",
-            replyCount: Array.isArray(c?.children) ? c.children.length : 0,
-            orderIdx,
-          }))
-          .filter((x) => !x.node.deleted && x.cleanText.length >= 10)
-          .sort((a, b) => {
-            // Balance reply heat with HN's top-voted thread order
-            const scoreA = a.replyCount * 3 - a.orderIdx;
-            const scoreB = b.replyCount * 3 - b.orderIdx;
-            return scoreB - scoreA;
-          })
-          .slice(0, 3);
+      const translated = await translateBatchToChinese([
+        originalTitle,
+        ...rawComments.map((c) => c.text),
+      ]);
 
-        const originalTitle = String(hit.title);
-        const [cnTitle, ...cnComments] = await Promise.all([
-          translateToChinese(originalTitle),
-          ...validComments.map((c) =>
-            translateToChinese(
-              c.cleanText.length > 260
-                ? `${c.cleanText.slice(0, 260)}...`
-                : c.cleanText
-            )
-          ),
-        ]);
+      const cnTitle = translated[0] || originalTitle;
+      const topComments: GlobalHotComment[] = rawComments.map((c, cIdx) => ({
+        id: c.id,
+        author: c.author,
+        text: translated[cIdx + 1] || c.text,
+        replyCount: c.replyCount,
+      }));
 
-        const topComments: GlobalHotComment[] = validComments.map((c, cIdx) => ({
-          id: `hn-c-${c.node.id}`,
-          author: String(c.node.author || "匿名用户"),
-          text: cnComments[cIdx] || c.cleanText,
-          replyCount: c.replyCount,
-        }));
+      const discussionUrl = `https://news.ycombinator.com/item?id=${encodeURIComponent(hit.objectID)}`;
 
-        const discussionUrl = `https://news.ycombinator.com/item?id=${encodeURIComponent(hit.objectID)}`;
-
-        return {
-          id: `gh-hn-${hit.objectID}`,
-          rank: idx + 1,
-          title: cnTitle,
-          originalTitle,
-          platform: "Hacker News" as const,
-          points: hit.points ?? 0,
-          commentCount: hit.num_comments ?? 0,
-          author: String(hit.author || "anon"),
-          url: hit.url || discussionUrl,
-          discussionUrl,
-          topComments,
-          isLive: true,
-        };
-      })
-    );
+      posts.push({
+        id: `gh-hn-${hit.objectID}`,
+        rank: idx + 1,
+        title: cnTitle,
+        originalTitle,
+        platform: "Hacker News" as const,
+        points: hit.points ?? 0,
+        commentCount: hit.num_comments ?? 0,
+        author: String(hit.author || "anon"),
+        url: hit.url || discussionUrl,
+        discussionUrl,
+        topComments,
+        isLive: true,
+      });
+    }
 
     return {
       items: posts,
