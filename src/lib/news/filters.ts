@@ -147,7 +147,7 @@ export function detectPolicyDocType(text: string): string {
 const MUSIC_INCLUDE_REGEX =
   /新专辑|新歌|单曲|新曲|ep|先行曲|主打歌|首发|上线|发行|新碟|专辑|ost|原声带|album|single|release/i;
 const MUSIC_EXCLUDE_REGEX =
-  /演唱会|巡演|门票|抢票|加场|综艺|歌手节目|绯闻|恋情|结婚|离婚|官宣|辟谣|塌房|粉丝|应援|音乐节阵容|颁奖|获奖名单|红毯|造型|机场|热搜/i;
+  /演唱会|巡演|门票|抢票|加场|综艺|歌手节目|绯闻|恋情|结婚|离婚|官宣|辟谣|塌房|粉丝|应援|音乐节阵容|颁奖|获奖名单|红毯|造型|机场|热搜|播客|podcast|特斯拉|发布会/i;
 
 export function isStrictMusicRelease(title: string, summary = ""): boolean {
   const haystack = `${title} ${summary}`;
