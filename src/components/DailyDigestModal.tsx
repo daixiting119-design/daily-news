@@ -143,10 +143,10 @@ export function DailyDigestModal({ feed, open, onClose }: Props) {
 
           <div className="mt-4 rounded-xl border border-amber-200/80 bg-amber-50/60 p-3.5 text-xs text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-200">
             <p className="font-semibold">
-              ⏰ Vercel 自动定时推送已就绪（vercel.json）
+              ⏰ 每日自动定时推送已就绪（Cloudflare Workers / Vercel）
             </p>
             <p className="mt-1 leading-relaxed opacity-90">
-              部署至 Vercel 后，系统默认每天北京时间 <strong>08:00</strong> 自动触发{" "}
+              可通过外部定时任务或 Cron 每天北京时间 <strong>08:00</strong> 请求{" "}
               <code className="rounded bg-amber-200/60 px-1 py-0.5 dark:bg-amber-900/60">
                 /api/cron/daily-push
               </code>{" "}

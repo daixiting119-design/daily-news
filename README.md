@@ -1,6 +1,6 @@
 # 每日速递 · Daily Pulse
 
-基于 **Next.js (App Router + TypeScript + Tailwind CSS)** 实现的每日新闻推送 Web 应用，原生适配 **Vercel** 一键部署与定时推送（Vercel Cron Jobs）。
+基于 **Next.js (App Router + TypeScript + Tailwind CSS)** 实现的每日新闻推送 Web 应用，支持 **Cloudflare Workers（OpenNext）** 与 **Vercel** 部署。
 
 ## 六大精选新闻分类与严格过滤规则
 
@@ -11,13 +11,6 @@
 5. **影视资讯（当月新片/剧集/动漫豆瓣评分前五）**：覆盖电影、电视剧、动漫三大子分类，支持「综合 Top 5 / 新电影 Top 5 / 新电视剧 Top 5 / 新动漫 Top 5」切换，严格按豆瓣评分降序锁定前五。
 6. **搞笑新闻**：每日轻松奇闻与段子，自动过滤负面新闻，支持「哈哈 +1」互动点赞。
 
-## 核心功能
-
-- **多源实时抓取 + 优雅降级**：服务端并行拉取各分类实时 RSS/JSON 接口；若个别外部源在云端受限，自动切换为结构化精选缓存源，并在页面标注「实时抓取 / 精选缓存」状态。
-- **今日推送简报**：一键汇总六大分类为标准推送文案，支持复制到微信 / 飞书 / 钉钉，并支持测试浏览器桌面推送通知。
-- **Vercel 每日自动推送**：内置 `vercel.json` 定时任务（每天北京时间 08:00 触发 `/api/cron/daily-push`），配置 `PUSH_WEBHOOK_URL` 即可自动推送到飞书 / 钉钉 / 企业微信群机器人。
-- **实用阅读体验**：全局关键词检索、本地收藏夹、日间/夜间主题切换、响应式排版。
-
 ## 本地运行
 
 ```bash
@@ -27,15 +20,26 @@ npm run dev
 
 访问 `http://localhost:3000` 即可预览。
 
-## 部署到 Vercel
+## 部署到 Cloudflare Workers（推荐，免 Vercel 账户）
 
-1. 将当前项目代码推送至 GitHub / GitLab / Bitbucket 仓库（或直接使用 `npx vercel`）。
-2. 在 [Vercel](https://vercel.com) 导入该仓库，框架自动识别为 **Next.js**，点击 **Deploy** 即可上线。
-3. （可选）在 Vercel 项目 **Settings → Environment Variables** 中添加：
-   - `CRON_SECRET`：保护 `/api/cron/daily-push` 定时任务接口
-   - `PUSH_WEBHOOK_URL`：飞书 / 钉钉 / 企业微信机器人 Webhook 地址，用于每日早 8:00 自动推送简报
+项目已内置 `@opennextjs/cloudflare`、`open-next.config.ts` 与 `wrangler.jsonc`：
 
-## API 接口
+```bash
+# 1. 登录 Cloudflare 账户
+npx wrangler login
+
+# 2. 构建并部署到 Cloudflare Workers
+npm run cf:deploy
+```
+
+### 绑定 GitHub 自动部署（Cloudflare Workers Builds）
+
+1. 登录 [Cloudflare Dashboard](https://dash.cloudflare.com) → **Workers & Pages** → **Create** → **Import a repository**，关联本 GitHub 仓库。
+2. Build command 填：`npx @opennextjs/cloudflare build`
+3. Deploy command 填：`npx wrangler deploy`
+4. （可选）在环境变量中添加 `PUSH_WEBHOOK_URL`（飞书 / 钉钉 / 企业微信机器人地址）与 `CRON_SECRET`。
+
+## 接口说明
 
 - `GET /api/news`：获取当日聚合新闻 JSON（追加 `?refresh=1` 强制实时刷新，`?format=markdown` 获取 Markdown 推送简报）
-- `GET /api/cron/daily-push`：Vercel Cron 每日定时刷新与 Webhook 推送接口
+- `GET /api/cron/daily-push`：每日定时刷新与 Webhook 推送接口

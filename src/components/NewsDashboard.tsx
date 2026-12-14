@@ -653,7 +653,7 @@ export function NewsDashboard({
       {/* Footer */}
       <footer className="mx-auto mt-12 max-w-7xl border-t border-stone-200/80 px-4 pt-6 text-center text-xs text-stone-400 dark:border-stone-800 sm:px-6 lg:px-8">
         <p>
-          每日速递 · Daily Pulse — 基于 Next.js 构建，支持 Vercel 一键部署与每日定时推送（Cron）
+          每日速递 · Daily Pulse — 基于 Next.js 构建，支持 Cloudflare Workers 与 Vercel 部署
         </p>
         <p className="mt-1">
           六大垂直规则：科技 AI 前沿 · 微博娱乐热搜前五 · 国内重要经济文件 · 每日新专辑/新歌曲 · 当月影视剧动漫豆瓣前五 · 搞笑新闻
