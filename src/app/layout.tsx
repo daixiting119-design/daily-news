@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "每日速递 · Daily Pulse | 六大精选每日新闻推送",
+  title: "每日速递 · DAILY PULSE",
   description:
-    "每日新闻推送平台：科技AI前沿动态、国内娱乐微博热搜前五、国内重要经济政策文件、每日新专辑与新歌曲、当月影视剧动漫豆瓣评分前五、搞笑新闻。",
+    "简洁权威的每日新闻推送平台：AI科技前沿（中文）、微博热搜综合前十、国内经济重要文件、每日新歌新专在线试听、当月新上映影视豆瓣前五、审美积累每日名画。",
 };
 
 export default function RootLayout({
@@ -14,7 +14,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="zh-CN" suppressHydrationWarning>
-      <body className="min-h-screen bg-paper-50 text-ink-900 antialiased selection:bg-amber-200/70 dark:bg-[#0e1013] dark:text-stone-100 dark:selection:bg-amber-500/30">
+      <body className="min-h-screen bg-white text-slate-900 antialiased selection:bg-red-100 selection:text-red-900 dark:bg-[#0b0f17] dark:text-slate-100 dark:selection:bg-red-900/40">
         {children}
       </body>
     </html>

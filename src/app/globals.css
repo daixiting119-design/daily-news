@@ -9,7 +9,6 @@
   }
 }
 
-/* Hide horizontal scrollbar on category pill rail */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
@@ -23,7 +22,7 @@
     opacity: 1;
   }
   50% {
-    opacity: 0.45;
+    opacity: 0.4;
   }
 }
 

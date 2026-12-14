@@ -1,10 +1,10 @@
 export type NewsCategoryId =
   | "tech"
-  | "entertainment"
+  | "weibo"
   | "economy"
   | "music"
   | "movies"
-  | "funny";
+  | "aesthetics";
 
 export interface CategoryMeta {
   id: NewsCategoryId;
@@ -12,9 +12,6 @@ export interface CategoryMeta {
   shortName: string;
   subtitle: string;
   ruleBadge: string;
-  accent: string;
-  bgTint: string;
-  borderTint: string;
 }
 
 export interface TechNewsItem {
@@ -28,11 +25,12 @@ export interface TechNewsItem {
   isLive: boolean;
 }
 
-export interface EntertainmentItem {
+export interface WeiboHotItem {
   id: string;
   rank: number;
   title: string;
   summary: string;
+  category: string;
   heat: string;
   hotTag: "爆" | "沸" | "热" | "新" | "";
   source: string;
@@ -62,6 +60,8 @@ export interface MusicReleaseItem {
   summary: string;
   genre: string;
   coverUrl?: string;
+  previewUrl?: string;
+  previewTrackName?: string;
   releaseDate: string;
   source: string;
   url: string;
@@ -85,17 +85,19 @@ export interface MovieMediaItem {
   isLive: boolean;
 }
 
-export interface FunnyNewsItem {
+export interface AestheticPaintingItem {
   id: string;
   title: string;
-  summary: string;
-  punchline: string;
-  tag: string;
-  source: string;
-  url: string;
-  publishedAt: string;
-  baseLaughs: number;
-  isLive: boolean;
+  originalTitle: string;
+  artist: string;
+  year: string;
+  museum: string;
+  medium: string;
+  imageUrl: string;
+  sourceUrl: string;
+  story: string;
+  analysis: string;
+  totalChars: number;
 }
 
 export type SourceStatus = "live" | "fallback";
@@ -114,8 +116,8 @@ export interface DailyFeedPayload {
       sourceStatus: SourceStatus;
       fetchedFrom: string;
     };
-    entertainment: {
-      items: EntertainmentItem[];
+    weibo: {
+      items: WeiboHotItem[];
       sourceStatus: SourceStatus;
       fetchedFrom: string;
     };
@@ -139,8 +141,8 @@ export interface DailyFeedPayload {
       sourceStatus: SourceStatus;
       fetchedFrom: string;
     };
-    funny: {
-      items: FunnyNewsItem[];
+    aesthetics: {
+      painting: AestheticPaintingItem;
       sourceStatus: SourceStatus;
       fetchedFrom: string;
     };

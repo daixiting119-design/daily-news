@@ -1,11 +1,10 @@
 /**
- * Strict domain-specific filters enforcing the user's editorial rules:
- * 1. Tech: AI frontier focus
- * 2. Entertainment: Weibo Hot Search Top 5
+ * Domain-specific filters enforcing the user's editorial rules:
+ * 1. Tech: AI frontier focus (translated to Chinese when needed)
+ * 2. Weibo: Overall Hot Search Top 10
  * 3. Economy: Domestic official policy documents
- * 4. Music: ONLY daily new albums & new songs (hard exclude gossip/concerts/variety)
- * 5. Movies/TV/Anime: Current month releases, strictly Top 5 by Douban score
- * 6. Funny: Lighthearted & safe humor (exclude tragic/negative news)
+ * 4. Music: ONLY daily new albums & new songs (hard exclude concerts/variety/gossip)
+ * 5. Movies/TV/Anime: Current month/year newly released works, strictly Top 5 by Douban score
  */
 
 const AI_KEYWORDS = [
@@ -166,14 +165,6 @@ export function detectMusicReleaseType(
   if (/\bep\b|迷你专辑/i.test(haystack)) return "EP";
   if (/专辑|新碟|大碟|原声带|ost|album/i.test(haystack)) return "新专辑";
   return "新单曲";
-}
-
-const FUNNY_EXCLUDE_REGEX =
-  /身亡|死亡|遇难|去世|自杀|谋杀|杀人|重伤|失联|火灾致|车祸致|刑事拘留|判刑|诈骗案|坠楼|暴力/;
-
-export function isSafeFunnyNews(title: string, summary = ""): boolean {
-  const haystack = `${title} ${summary}`;
-  return !FUNNY_EXCLUDE_REGEX.test(haystack);
 }
 
 export function stripHtml(input: string): string {
