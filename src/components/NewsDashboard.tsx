@@ -97,8 +97,78 @@ export function NewsDashboard({
     });
   };
 
-  const handlePlayTrack = (item: MusicReleaseItem) => {
-    if (!item.previewUrl || !audioRef.current) return;
+  // Client-side CORS hydration for Apple/iTunes audio previews (in case edge IP is throttled)
+  const [clientPreviews, setClientPreviews] = useState<
+    Record<string, { previewUrl: string; trackName?: string }>
+  >({});
+
+  useEffect(() => {
+    const missing = feed.categories.music.items.filter(
+      (m) => !m.previewUrl && !clientPreviews[m.id]
+    );
+    if (missing.length === 0) return;
+
+    let cancelled = false;
+    (async () => {
+      const ids = missing
+        .map((m) => m.id.match(/^music-am-(\d+)$/)?.[1])
+        .filter((id): id is string => Boolean(id));
+      if (ids.length === 0) return;
+
+      const resolved: Record<
+        string,
+        { previewUrl: string; trackName?: string }
+      > = {};
+
+      for (const country of ["cn", "hk", "tw"]) {
+        const remainingIds = ids.filter((id) => !resolved[`music-am-${id}`]);
+        if (remainingIds.length === 0) break;
+        try {
+          const res = await fetch(
+            `https://itunes.apple.com/lookup?id=${remainingIds.join(",")}&entity=song&country=${country}`
+          );
+          if (!res.ok) continue;
+          const data = (await res.json()) as {
+            results?: Array<{
+              wrapperType?: string;
+              trackId?: number;
+              collectionId?: number;
+              trackName?: string;
+              previewUrl?: string;
+            }>;
+          };
+          for (const r of data.results ?? []) {
+            if (r.wrapperType !== "track" || !r.previewUrl) continue;
+            if (r.trackId && !resolved[`music-am-${r.trackId}`]) {
+              resolved[`music-am-${r.trackId}`] = {
+                previewUrl: r.previewUrl,
+                trackName: r.trackName,
+              };
+            }
+            if (r.collectionId && !resolved[`music-am-${r.collectionId}`]) {
+              resolved[`music-am-${r.collectionId}`] = {
+                previewUrl: r.previewUrl,
+                trackName: r.trackName,
+              };
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      if (!cancelled && Object.keys(resolved).length > 0) {
+        setClientPreviews((prev) => ({ ...prev, ...resolved }));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [feed.categories.music.items, clientPreviews]);
+
+  const handlePlayTrack = async (item: MusicReleaseItem) => {
+    if (!audioRef.current) return;
     const audio = audioRef.current;
 
     if (currentTrack?.id === item.id) {
@@ -112,15 +182,51 @@ export function NewsDashboard({
       return;
     }
 
-    setCurrentTrack(item);
+    let playUrl = item.previewUrl || clientPreviews[item.id]?.previewUrl;
+    let trackName =
+      item.previewTrackName || clientPreviews[item.id]?.trackName;
+
+    // On-demand fallback search directly from browser if still missing
+    if (!playUrl) {
+      try {
+        const cleanTitle = item.title.replace(/[《》]/g, "");
+        for (const country of ["hk", "tw", "cn"]) {
+          const res = await fetch(
+            `https://itunes.apple.com/search?term=${encodeURIComponent(`${item.artist} ${cleanTitle}`)}&country=${country}&media=music&entity=song&limit=1`
+          );
+          if (!res.ok) continue;
+          const j = (await res.json()) as {
+            results?: Array<{ previewUrl?: string; trackName?: string }>;
+          };
+          if (j.results?.[0]?.previewUrl) {
+            playUrl = j.results[0].previewUrl;
+            trackName = j.results[0].trackName ?? cleanTitle;
+            setClientPreviews((prev) => ({
+              ...prev,
+              [item.id]: { previewUrl: playUrl!, trackName },
+            }));
+            break;
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    if (!playUrl) {
+      showToast("该曲目暂无官方试听片段，可点击右上角去 Apple Music 收听");
+      return;
+    }
+
+    setCurrentTrack({ ...item, previewUrl: playUrl, previewTrackName: trackName });
     setAudioProgress(0);
-    audio.src = item.previewUrl;
+    audio.src = playUrl;
     audio
       .play()
       .then(() => setIsPlaying(true))
       .catch(() => {
         setIsPlaying(false);
-        showToast("浏览器拦截了自动播放，请再次点击播放按钮");
+        showToast("浏览器拦截了播放，请再次点击播放按钮");
       });
   };
 
@@ -206,13 +312,23 @@ export function NewsDashboard({
   }, [feed.categories.economy.items, q]);
 
   const filteredMusic = useMemo(() => {
-    if (!q) return feed.categories.music.items;
-    return feed.categories.music.items.filter((i) =>
+    const merged = feed.categories.music.items.map((item) => {
+      const hydrated = clientPreviews[item.id];
+      return hydrated && !item.previewUrl
+        ? {
+            ...item,
+            previewUrl: hydrated.previewUrl,
+            previewTrackName: item.previewTrackName ?? hydrated.trackName,
+          }
+        : item;
+    });
+    if (!q) return merged;
+    return merged.filter((i) =>
       `${i.title} ${i.artist} ${i.releaseType} ${i.genre}`
         .toLowerCase()
         .includes(q)
     );
-  }, [feed.categories.music.items, q]);
+  }, [feed.categories.music.items, clientPreviews, q]);
 
   const filteredMovies = useMemo(() => {
     if (!q) return feed.categories.movies;

@@ -73,15 +73,12 @@ export function MusicReleasesSection({
                 {/* Cover + Play overlay */}
                 <button
                   type="button"
-                  onClick={() => hasPreview && onPlayTrack(item)}
-                  disabled={!hasPreview}
-                  className="relative h-16 w-16 shrink-0 overflow-hidden bg-slate-900 disabled:cursor-not-allowed"
+                  onClick={() => onPlayTrack(item)}
+                  className="relative h-16 w-16 shrink-0 overflow-hidden bg-slate-900"
                   title={
-                    hasPreview
-                      ? activePlaying
-                        ? "暂停试听"
-                        : "点击直接试听（30秒片段）"
-                      : "暂无试听音频"
+                    activePlaying
+                      ? "暂停试听"
+                      : "点击直接试听（30秒片段）"
                   }
                 >
                   {item.coverUrl ? (
@@ -98,21 +95,19 @@ export function MusicReleasesSection({
                     </div>
                   )}
 
-                  {hasPreview && (
-                    <span
-                      className={`absolute inset-0 flex items-center justify-center transition-opacity ${
-                        activePlaying
-                          ? "bg-black/45 opacity-100"
-                          : "bg-black/35 opacity-80 group-hover:opacity-100"
-                      }`}
-                    >
-                      {activePlaying ? (
-                        <Pause className="h-6 w-6 fill-white text-white" />
-                      ) : (
-                        <Play className="ml-0.5 h-6 w-6 fill-white text-white" />
-                      )}
-                    </span>
-                  )}
+                  <span
+                    className={`absolute inset-0 flex items-center justify-center transition-opacity ${
+                      activePlaying
+                        ? "bg-black/45 opacity-100"
+                        : "bg-black/35 opacity-80 group-hover:opacity-100"
+                    }`}
+                  >
+                    {activePlaying ? (
+                      <Pause className="h-6 w-6 fill-white text-white" />
+                    ) : (
+                      <Play className="ml-0.5 h-6 w-6 fill-white text-white" />
+                    )}
+                  </span>
                 </button>
 
                 {/* Track Info */}
@@ -140,30 +135,22 @@ export function MusicReleasesSection({
                   </p>
 
                   <div className="mt-2 flex items-center justify-between text-[11px]">
-                    {hasPreview ? (
-                      <button
-                        type="button"
-                        onClick={() => onPlayTrack(item)}
-                        className={`inline-flex items-center gap-1 font-semibold ${
-                          activePlaying
-                            ? "text-[#c8102e] dark:text-red-400"
-                            : "text-slate-700 hover:text-[#c8102e] dark:text-slate-300"
-                        }`}
-                      >
-                        <Volume2 className="h-3.5 w-3.5" />
-                        {activePlaying ? "正在播放" : "立即试听"}
-                      </button>
-                    ) : (
-                      <a
-                        href={item.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-0.5 text-slate-500 hover:text-[#c8102e]"
-                      >
-                        去平台听
-                        <ArrowUpRight className="h-3 w-3" />
-                      </a>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => onPlayTrack(item)}
+                      className={`inline-flex items-center gap-1 font-semibold ${
+                        activePlaying
+                          ? "text-[#c8102e] dark:text-red-400"
+                          : "text-slate-700 hover:text-[#c8102e] dark:text-slate-300"
+                      }`}
+                    >
+                      <Volume2 className="h-3.5 w-3.5" />
+                      {activePlaying
+                        ? "正在播放"
+                        : hasPreview
+                          ? "立即试听"
+                          : "加载试听"}
+                    </button>
 
                     <div className="flex items-center gap-1.5">
                       <a

@@ -61,7 +61,7 @@ export async function getDailyFeed(forceRefresh = false): Promise<DailyFeedPaylo
     fetchTechAiNews(ctx.iso),
     fetchWeiboHotTop10(ctx.iso),
     fetchEconomyPolicyNews(ctx.iso),
-    fetchMusicNewReleases(ctx.date),
+    fetchMusicNewReleases(ctx.date, ctx.year),
     fetchMoviesDoubanTop5(ctx.year, ctx.monthSlug),
   ]);
 

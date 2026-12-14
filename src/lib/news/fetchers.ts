@@ -417,34 +417,56 @@ async function attachPlayablePreviews(items: MusicReleaseItem[]): Promise<MusicR
   return enriched;
 }
 
-export async function fetchMusicNewReleases(todayDate: string): Promise<{
+export async function fetchMusicNewReleases(
+  todayDate: string,
+  year = todayDate.slice(0, 4)
+): Promise<{
   items: MusicReleaseItem[];
   sourceStatus: SourceStatus;
   fetchedFrom: string;
 }> {
   const collected: MusicReleaseItem[] = [];
 
-  const [albumsRes, songsRes, hkSongsRes, twSongsRes] = await Promise.all([
+  const [
+    cnAlbumsRes,
+    cnSongsRes,
+    hkAlbumsRes,
+    hkSongsRes,
+    twAlbumsRes,
+    twSongsRes,
+  ] = await Promise.all([
     fetchWithTimeout(
-      "https://rss.marketingtools.apple.com/api/v2/cn/music/most-played/15/albums.json",
+      "https://rss.marketingtools.apple.com/api/v2/cn/music/most-played/25/albums.json",
       5000
     )
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
     fetchWithTimeout(
-      "https://rss.marketingtools.apple.com/api/v2/cn/music/most-played/15/songs.json",
+      "https://rss.marketingtools.apple.com/api/v2/cn/music/most-played/25/songs.json",
       5000
     )
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
     fetchWithTimeout(
-      "https://itunes.apple.com/hk/rss/topsongs/limit=12/json",
+      "https://rss.marketingtools.apple.com/api/v2/hk/music/most-played/25/albums.json",
       5000
     )
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
     fetchWithTimeout(
-      "https://itunes.apple.com/tw/rss/topsongs/limit=12/json",
+      "https://rss.marketingtools.apple.com/api/v2/hk/music/most-played/25/songs.json",
+      5000
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null),
+    fetchWithTimeout(
+      "https://rss.marketingtools.apple.com/api/v2/tw/music/most-played/25/albums.json",
+      5000
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null),
+    fetchWithTimeout(
+      "https://rss.marketingtools.apple.com/api/v2/tw/music/most-played/25/songs.json",
       5000
     )
       .then((r) => (r.ok ? r.json() : null))
@@ -453,21 +475,29 @@ export async function fetchMusicNewReleases(todayDate: string): Promise<{
 
   const parseAppleList = (
     payload: unknown,
-    defaultType: "新专辑" | "新单曲"
+    defaultType: "新专辑" | "新单曲",
+    sourceLabel: string
   ) => {
     const results = (
       payload as { feed?: { results?: Array<Record<string, unknown>> } }
     )?.feed?.results;
     if (!Array.isArray(results)) return;
 
-    const sorted = [...results].sort((a, b) =>
+    // Prefer current-year releases so old classic songs don't appear in daily new releases
+    const currentYearOnly = results.filter((x) =>
+      String(x.releaseDate ?? "").startsWith(year)
+    );
+    const pool = currentYearOnly.length > 0 ? currentYearOnly : results;
+
+    const sorted = [...pool].sort((a, b) =>
       String(b.releaseDate ?? "").localeCompare(String(a.releaseDate ?? ""))
     );
 
-    for (const item of sorted.slice(0, 6)) {
+    for (const item of sorted.slice(0, 5)) {
       const name = String(item.name ?? "").trim();
       const artist = String(item.artistName ?? "未知音乐人").trim();
       if (!name) continue;
+      // Skip live tour recordings if purely concert audio unless album release
       const isEp = /\bep\b|- ep/i.test(name);
       const releaseType: MusicReleaseItem["releaseType"] = isEp
         ? "EP"
@@ -492,101 +522,19 @@ export async function fetchMusicNewReleases(todayDate: string): Promise<{
             ? item.artworkUrl100.replace("100x100bb", "300x300bb")
             : undefined,
         releaseDate: String(item.releaseDate ?? todayDate),
-        source: "Apple Music 中国区",
+        source: sourceLabel,
         url: String(item.url ?? "https://music.apple.com/cn/browse"),
         isLive: true,
       });
     }
   };
 
-  const parseItunesRssSongs = (payload: unknown, regionLabel: string) => {
-    const entries = (
-      payload as { feed?: { entry?: Array<Record<string, unknown>> } }
-    )?.feed?.entry;
-    if (!Array.isArray(entries)) return;
-
-    const sorted = [...entries].sort((a, b) => {
-      const da = String(
-        (a["im:releaseDate"] as { label?: string } | undefined)?.label ?? ""
-      );
-      const db = String(
-        (b["im:releaseDate"] as { label?: string } | undefined)?.label ?? ""
-      );
-      return db.localeCompare(da);
-    });
-
-    for (const entry of sorted.slice(0, 6)) {
-      const name = String(
-        (entry["im:name"] as { label?: string } | undefined)?.label ?? ""
-      ).trim();
-      const artist = String(
-        (entry["im:artist"] as { label?: string } | undefined)?.label ??
-          "未知音乐人"
-      ).trim();
-      if (!name) continue;
-
-      const links = Array.isArray(entry.link)
-        ? (entry.link as Array<{ attributes?: Record<string, string> }>)
-        : [];
-      const previewLink = links.find(
-        (l) => l.attributes?.rel === "enclosure" && l.attributes?.href
-      )?.attributes?.href;
-      const altLink = links.find(
-        (l) => l.attributes?.rel === "alternate" && l.attributes?.href
-      )?.attributes?.href;
-
-      const images = Array.isArray(entry["im:image"])
-        ? (entry["im:image"] as Array<{ label?: string }>)
-        : [];
-      const coverUrl = images[images.length - 1]?.label?.replace(
-        "170x170bb",
-        "300x300bb"
-      );
-
-      const rawDate = String(
-        (entry["im:releaseDate"] as { label?: string } | undefined)?.label ??
-          todayDate
-      ).slice(0, 10);
-
-      const genre =
-        String(
-          (
-            entry.category as
-              | { attributes?: { label?: string } }
-              | undefined
-          )?.attributes?.label ?? "华语流行"
-        ) || "华语流行";
-
-      const idRaw = String(
-        (
-          entry.id as
-            | { attributes?: { "im:id"?: string } }
-            | undefined
-        )?.attributes?.["im:id"] ?? name
-      );
-
-      collected.push({
-        id: `music-it-${idRaw}`,
-        title: `《${name}》`,
-        artist,
-        releaseType: "新单曲",
-        summary: `${artist} 发行的单曲《${name}》，发行日期 ${rawDate}，支持在线试听。`,
-        genre,
-        coverUrl,
-        previewUrl: previewLink,
-        previewTrackName: name,
-        releaseDate: rawDate,
-        source: `Apple Music ${regionLabel}`,
-        url: altLink || "https://music.apple.com/cn/browse",
-        isLive: true,
-      });
-    }
-  };
-
-  parseAppleList(albumsRes, "新专辑");
-  parseAppleList(songsRes, "新单曲");
-  parseItunesRssSongs(hkSongsRes, "新歌榜");
-  parseItunesRssSongs(twSongsRes, "华语榜");
+  parseAppleList(cnAlbumsRes, "新专辑", "Apple Music 中国区");
+  parseAppleList(cnSongsRes, "新单曲", "Apple Music 中国区");
+  parseAppleList(hkAlbumsRes, "新专辑", "Apple Music 港台新碟");
+  parseAppleList(hkSongsRes, "新单曲", "Apple Music 港台新歌");
+  parseAppleList(twAlbumsRes, "新专辑", "Apple Music 华语新碟");
+  parseAppleList(twSongsRes, "新单曲", "Apple Music 华语新歌");
 
   const deduped = dedupeByTitle(collected)
     .sort((a, b) => b.releaseDate.localeCompare(a.releaseDate))
@@ -597,7 +545,7 @@ export async function fetchMusicNewReleases(todayDate: string): Promise<{
     return {
       items: withAudio,
       sourceStatus: "live",
-      fetchedFrom: "Apple Music / iTunes（支持在线试听）",
+      fetchedFrom: "Apple Music 新歌新碟榜（支持在线试听）",
     };
   }
 
