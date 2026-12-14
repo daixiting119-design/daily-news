@@ -177,6 +177,12 @@ export function stripHtml(input: string): string {
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) =>
+      String.fromCharCode(Number.parseInt(hex, 16))
+    )
+    .replace(/&#(\d+);/g, (_, dec) =>
+      String.fromCharCode(Number.parseInt(dec, 10))
+    )
     .replace(/\s+/g, " ")
     .trim();
 }

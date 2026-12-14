@@ -98,6 +98,99 @@ export function NewsDashboard({
     });
   };
 
+  // Client-side Chinese translation hydration for Global Hot posts/comments (in case Worker IP hit translate rate limit)
+  const [translatedGlobal, setTranslatedGlobal] = useState<
+    Record<string, string>
+  >({});
+
+  useEffect(() => {
+    const hasCn = (s: string) => (s.match(/[\u4e00-\u9fff]/g) ?? []).length >= 3;
+    const needed: Array<{ key: string; text: string }> = [];
+
+    for (const post of feed.categories.global.items) {
+      if (!hasCn(post.title) && !translatedGlobal[post.id]) {
+        needed.push({ key: post.id, text: post.title });
+      }
+      for (const c of post.topComments) {
+        if (!hasCn(c.text) && !translatedGlobal[c.id]) {
+          needed.push({ key: c.id, text: c.text });
+        }
+      }
+    }
+    if (needed.length === 0) return;
+
+    let cancelled = false;
+    const translateOne = async (text: string): Promise<string | null> => {
+      try {
+        const res = await fetch(
+          `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=${encodeURIComponent(text.slice(0, 400))}`
+        );
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data?.[0])) {
+            const out = data[0]
+              .map((seg: unknown) => (Array.isArray(seg) ? String(seg[0] ?? "") : ""))
+              .join("")
+              .trim();
+            if (out && hasCn(out)) return out;
+          }
+        }
+      } catch {
+        // fallback below
+      }
+      try {
+        const res2 = await fetch(
+          `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 350))}&langpair=en|zh-CN`
+        );
+        if (res2.ok) {
+          const j = (await res2.json()) as {
+            responseData?: { translatedText?: string };
+          };
+          const out = j?.responseData?.translatedText?.trim();
+          if (out && hasCn(out)) return out;
+        }
+      } catch {
+        // ignore
+      }
+      return null;
+    };
+
+    (async () => {
+      const updates: Record<string, string> = {};
+      // Try single batch request first via Google Translate (saves network calls)
+      const sep = "\n|||\n";
+      const joined = needed.map((x) => x.text.replace(/\r?\n/g, " ")).join(sep);
+      let batchWorked = false;
+      if (joined.length <= 1500) {
+        const batchOut = await translateOne(joined);
+        if (batchOut) {
+          const parts = batchOut.split(/\s*\|\|\|\s*/);
+          if (parts.length === needed.length) {
+            needed.forEach((item, idx) => {
+              if (parts[idx]?.trim()) updates[item.key] = parts[idx].trim();
+            });
+            batchWorked = true;
+          }
+        }
+      }
+
+      if (!batchWorked) {
+        for (const item of needed) {
+          const out = await translateOne(item.text);
+          if (out) updates[item.key] = out;
+        }
+      }
+
+      if (!cancelled && Object.keys(updates).length > 0) {
+        setTranslatedGlobal((prev) => ({ ...prev, ...updates }));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [feed.categories.global.items, translatedGlobal]);
+
   // Client-side CORS hydration for Apple/iTunes audio previews (in case edge IP is throttled)
   const [clientPreviews, setClientPreviews] = useState<
     Record<string, { previewUrl: string; trackName?: string }>
@@ -297,13 +390,21 @@ export function NewsDashboard({
   }, [feed.categories.tech.items, q]);
 
   const filteredGlobal = useMemo(() => {
-    if (!q) return feed.categories.global.items;
-    return feed.categories.global.items.filter((i) =>
+    const hydrated = feed.categories.global.items.map((post) => ({
+      ...post,
+      title: translatedGlobal[post.id] ?? post.title,
+      topComments: post.topComments.map((c) => ({
+        ...c,
+        text: translatedGlobal[c.id] ?? c.text,
+      })),
+    }));
+    if (!q) return hydrated;
+    return hydrated.filter((i) =>
       `${i.title} ${i.originalTitle} ${i.topComments.map((c) => c.text).join(" ")}`
         .toLowerCase()
         .includes(q)
     );
-  }, [feed.categories.global.items, q]);
+  }, [feed.categories.global.items, translatedGlobal, q]);
 
   const filteredWeibo = useMemo(() => {
     if (!q) return feed.categories.weibo.items;

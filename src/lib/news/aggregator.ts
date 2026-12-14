@@ -38,6 +38,14 @@ function getChinaDateContext() {
     Math.floor((now.getTime() - startOfYear.getTime()) / (1000 * 60 * 60 * 24)) + 1
   );
 
+  // Launch baseline: 2026-12-14 is Issue 1 ("第 1 期")
+  const launchStart = new Date("2026-12-14T00:00:00+08:00");
+  const todayStart = new Date(`${year}-${month}-${day}T00:00:00+08:00`);
+  const issueNumber = Math.max(
+    1,
+    Math.floor((todayStart.getTime() - launchStart.getTime()) / (1000 * 60 * 60 * 24)) + 1
+  );
+
   return {
     iso: now.toISOString(),
     year,
@@ -47,7 +55,7 @@ function getChinaDateContext() {
     monthLabel: `${year}年${Number(month)}月`,
     monthSlug: `${year}-${month}`,
     dayOfYear,
-    edition: `第 ${dayOfYear} 期`,
+    edition: `第 ${issueNumber} 期`,
   };
 }
 

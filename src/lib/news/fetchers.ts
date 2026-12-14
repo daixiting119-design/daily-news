@@ -48,15 +48,9 @@ export async function fetchTechAiNews(todayIso: string): Promise<{
     "https://www.qbitai.com/feed",
   ];
 
-  const [rssResults, hnRes] = await Promise.all([
-    Promise.all(rssUrls.map((url) => fetchRssFeed(url, "AI 科技资讯", 5000))),
-    fetchWithTimeout(
-      "https://hn.algolia.com/api/v1/search_by_date?query=LLM+OR+OpenAI+OR+Anthropic+OR+DeepSeek+OR+Gemini&tags=story&hitsPerPage=8",
-      4500
-    )
-      .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null),
-  ]);
+  const rssResults = await Promise.all(
+    rssUrls.map((url) => fetchRssFeed(url, "AI 科技资讯", 5000))
+  );
 
   const rawItems: TechNewsItem[] = [];
 
@@ -69,7 +63,7 @@ export async function fetchTechAiNews(todayIso: string): Promise<{
         summary:
           entry.description && entry.description.length > 15
             ? entry.description.slice(0, 160)
-            : `来自 ${entry.source} 的 AI 前沿动态报道，点击阅读中文或原文详情。`,
+            : `来自 ${entry.source} 的 AI 前沿动态报道，点击阅读详情。`,
         commentary: "",
         source: entry.source,
         url: entry.link || "https://news.google.com/",
@@ -80,25 +74,34 @@ export async function fetchTechAiNews(todayIso: string): Promise<{
     }
   }
 
-  // Supplement with global AI news from Hacker News if needed (will be auto-translated to Chinese)
-  if (hnRes?.hits && Array.isArray(hnRes.hits) && rawItems.length < 6) {
-    for (const hit of hnRes.hits) {
-      if (!hit?.title) continue;
-      const title = String(hit.title);
-      if (!isAiFrontierNews(title)) continue;
-      rawItems.push({
-        id: `tech-hn-${hit.objectID}`,
-        title,
-        summary: `海外技术社区 AI 前沿热议（${hit.points ?? 0} 赞 · ${hit.num_comments ?? 0} 评论），涵盖最新模型发布与工程实践。`,
-        commentary: "",
-        source: "Hacker News（中译）",
-        url:
-          hit.url ||
-          `https://news.ycombinator.com/item?id=${encodeURIComponent(String(hit.objectID))}`,
-        publishedAt: hit.created_at || todayIso,
-        tags: extractAiTags(title),
-        isLive: true,
-      });
+  // Only fall back to HN AI stories if Chinese RSS feeds returned fewer than 4 items
+  if (rawItems.length < 4) {
+    const hnRes = await fetchWithTimeout(
+      "https://hn.algolia.com/api/v1/search_by_date?query=LLM+OR+OpenAI+OR+Anthropic+OR+DeepSeek+OR+Gemini&tags=story&hitsPerPage=6",
+      4500
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+
+    if (hnRes?.hits && Array.isArray(hnRes.hits)) {
+      for (const hit of hnRes.hits) {
+        if (!hit?.title) continue;
+        const title = String(hit.title);
+        if (!isAiFrontierNews(title)) continue;
+        rawItems.push({
+          id: `tech-hn-${hit.objectID}`,
+          title,
+          summary: `海外技术社区 AI 前沿热议（${hit.points ?? 0} 赞 · ${hit.num_comments ?? 0} 评论）。`,
+          commentary: "",
+          source: "Hacker News（中译）",
+          url:
+            hit.url ||
+            `https://news.ycombinator.com/item?id=${encodeURIComponent(String(hit.objectID))}`,
+          publishedAt: hit.created_at || todayIso,
+          tags: extractAiTags(title),
+          isLive: true,
+        });
+      }
     }
   }
 
