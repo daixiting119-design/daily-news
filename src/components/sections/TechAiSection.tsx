@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Bookmark, ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Bookmark } from "lucide-react";
 import { SourceStatus, TechNewsItem } from "@/lib/types";
 import { SectionHeader } from "./SectionHeader";
 
@@ -38,8 +38,8 @@ export function TechAiSection({
     <section>
       <SectionHeader
         title="科技前沿"
-        ruleBadge="AI 前沿 · 全中文"
-        subtitle="聚焦大模型、AI Agent、多模态与算力突破，自动中文译编"
+        ruleBadge="AI 前沿 · 大白话简评"
+        subtitle="聚焦大模型、AI Agent 与算力突破，自动中文译编并附通俗易懂的简评"
         sourceStatus={sourceStatus}
         fetchedFrom={fetchedFrom}
         onViewAll={compact ? onViewAll : undefined}
@@ -76,6 +76,15 @@ export function TechAiSection({
               <p className="mt-2 line-clamp-2 text-[13px] leading-relaxed text-slate-600 dark:text-slate-400">
                 {lead.summary}
               </p>
+
+              {lead.commentary && (
+                <div className="mt-2.5 border-l-2 border-[#c8102e] bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-700 dark:bg-slate-900/70 dark:text-slate-300">
+                  <span className="mr-1.5 font-bold text-[#c8102e] dark:text-red-400">
+                    大白话简评：
+                  </span>
+                  {lead.commentary}
+                </div>
+              )}
 
               <div className="mt-2.5 flex items-center justify-between text-xs">
                 <a
@@ -136,9 +145,12 @@ export function TechAiSection({
                   >
                     {item.title}
                   </a>
-                  {!compact && (
-                    <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                      {item.summary}
+                  {item.commentary && (
+                    <p className="mt-1.5 border-l-2 border-slate-300 pl-2.5 text-xs leading-relaxed text-slate-600 dark:border-slate-700 dark:text-slate-400">
+                      <span className="font-semibold text-slate-800 dark:text-slate-200">
+                        简评：
+                      </span>
+                      {item.commentary}
                     </p>
                   )}
                 </div>

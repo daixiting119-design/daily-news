@@ -1,5 +1,6 @@
 import {
   EconomyPolicyItem,
+  GlobalHotPostItem,
   MovieMediaItem,
   MusicReleaseItem,
   TechNewsItem,
@@ -13,6 +14,8 @@ export function getFallbackTechNews(todayIso: string): TechNewsItem[] {
       title: "新一代开源推理大模型发布：长上下文代码与数学基准全面刷新纪录",
       summary:
         "最新开源权重模型在多步逻辑推理与工具调用评测中逼近闭源旗舰，同时推理成本较上一代降低超 60%，推动端侧与企业私有化部署加速落地。",
+      commentary:
+        "大白话就是“顶级技术免费公开还更省钱了”。以前得花大价钱买大厂接口的能力，现在企业自己也能低成本部署，用起来更快更划算。",
       source: "AI 前沿观察",
       url: "https://huggingface.co/models",
       publishedAt: todayIso,
@@ -24,6 +27,8 @@ export function getFallbackTechNews(todayIso: string): TechNewsItem[] {
       title: "多智能体协同框架成为企业级 AI Agent 核心范式，MCP 生态持续扩容",
       summary:
         "越来越多开发团队采用标准协议连接数据库、代码库与内部业务系统，实现从单轮问答向自主规划、测试验证与长链路执行的跨越。",
+      commentary:
+        "简单说，AI正在从“陪你聊天”变成“直接帮你干活”。以后查数据、跑测试、写文档这类繁琐流程，可以直接交给多个AI配合跑腿。",
       source: "机器之心",
       url: "https://www.jiqizhixin.com/",
       publishedAt: todayIso,
@@ -35,6 +40,8 @@ export function getFallbackTechNews(todayIso: string): TechNewsItem[] {
       title: "原生多模态视频理解模型实现毫秒级流式响应，实时交互体验显著提升",
       summary:
         "模型将视觉帧编码与语音流统一至同一 Transformer 架构中，支持复杂场景下的实时画面问答、代码屏幕辅导与低延迟语音打断。",
+      commentary:
+        "意思是AI的“眼睛和耳朵”几乎没延迟了，你边指着屏幕边问问题，它能秒回且随时能被打断，体验更像真人坐在旁边帮忙。",
       source: "量子位",
       url: "https://www.qbitai.com/",
       publishedAt: todayIso,
@@ -46,6 +53,8 @@ export function getFallbackTechNews(todayIso: string): TechNewsItem[] {
       title: "具身智能迎来仿真训练新突破：端到端 VLA 策略泛化能力倍增",
       summary:
         "通过大规模物理仿真与少量真实遥操作数据混合微调，通用双臂机器人在柔性物体折叠与精细装配任务上的成功率突破 85%。",
+      commentary:
+        "说白了就是AI开始长出灵巧的“手脚”了，不再只会下棋写字，叠衣服、拧螺丝这些真实世界里的精细活也越干越稳。",
       source: "AI 科技评论",
       url: "https://arxiv.org/list/cs.AI/recent",
       publishedAt: todayIso,
@@ -57,6 +66,8 @@ export function getFallbackTechNews(todayIso: string): TechNewsItem[] {
       title: "国产推理加速芯片与 FP8 量化框架完成深度适配，集群吞吐提升近一倍",
       summary:
         "针对长序列 MoE 架构的显存带宽瓶颈，新编译栈通过算子融合与通信重叠优化，大幅压缩高并发场景下的首字延迟（TTFT）。",
+      commentary:
+        "核心就一句话：国产算力卡跑大模型更快也更省电了，能有效缓解高峰期大家同时用AI时“转圈圈”卡顿的问题。",
       source: "硬核算力周报",
       url: "https://news.ycombinator.com/",
       publishedAt: todayIso,
@@ -68,10 +79,116 @@ export function getFallbackTechNews(todayIso: string): TechNewsItem[] {
       title: "AI 科研助手在材料发现与蛋白质设计领域加速产出可验证实验候选",
       summary:
         "研究团队结合自动化实验平台与假设生成模型，将新型固态电解质配方的筛选周期从数月缩短至数周。",
+      commentary:
+        "通俗讲就是AI成了科学家的高效副手，帮人类先把几万种失败配方提前排掉，把新材料研发周期从几个月压到几周。",
       source: "MIT 科技评论中文",
       url: "https://www.technologyreview.com/topic/artificial-intelligence/",
       publishedAt: todayIso,
       tags: ["AI 前沿", "大模型"],
+      isLive: false,
+    },
+  ];
+}
+
+export function getFallbackGlobalHotTop3(): GlobalHotPostItem[] {
+  return [
+    {
+      id: "gh-fb-1",
+      rank: 1,
+      title: "AI 智能体利用 303 台显示器的密钥样本破解了 HDMI 的 HDCP 2.x 加密",
+      originalTitle: "AI agent cracks HDMI's HDCP 2.x encryption with keys from 303 monitors",
+      platform: "Hacker News",
+      points: 617,
+      commentCount: 197,
+      author: "tech_observer",
+      url: "https://news.ycombinator.com/",
+      discussionUrl: "https://news.ycombinator.com/",
+      topComments: [
+        {
+          id: "gh-fb-1-c1",
+          author: "maxrev17",
+          text: "这研究太有意思了。厂商这套防盗版加密本来就让普通用户折腾得够呛，现在反倒显得有点讽刺。",
+          replyCount: 18,
+        },
+        {
+          id: "gh-fb-1-c2",
+          author: "aftbit",
+          text: "以前大家为了录屏或投屏经常买个十几块的 HDMI 分线器就能绕过去，说明这套加密防君子不防技术宅。",
+          replyCount: 12,
+        },
+        {
+          id: "gh-fb-1-c3",
+          author: "dist_epoch",
+          text: "理论上同态加密能解决密钥泄露问题，但放到 4K/8K 视频传输的实时算力下根本跑不动。",
+          replyCount: 7,
+        },
+      ],
+      isLive: false,
+    },
+    {
+      id: "gh-fb-2",
+      rank: 2,
+      title: "M4 Mac 上的 Linux 现已支持 Vulkan 1.4 图形驱动，苹果芯片开源生态再进一步",
+      originalTitle: "Linux for M4 Macs with Vulkan 1.4 support",
+      platform: "Hacker News",
+      points: 563,
+      commentCount: 255,
+      author: "asahi_fan",
+      url: "https://news.ycombinator.com/",
+      discussionUrl: "https://news.ycombinator.com/",
+      topComments: [
+        {
+          id: "gh-fb-2-c1",
+          author: "gpu_wizard",
+          text: "在完全没有官方硬件文档的情况下把 Vulkan 1.4 逆向写通，这帮开源开发者简直是奇迹。",
+          replyCount: 24,
+        },
+        {
+          id: "gh-fb-2-c2",
+          author: "mac_linux",
+          text: "对我这种喜欢 Mac 静音续航又习惯用 Linux 工作环境的人来说，买老款二手苹果本突然香起来了。",
+          replyCount: 15,
+        },
+        {
+          id: "gh-fb-2-c3",
+          author: "kernel_dev",
+          text: "唯一遗憾是苹果每一代新芯片都在改硬件细节，逆向驱动团队永远得在后面追赶。",
+          replyCount: 9,
+        },
+      ],
+      isLive: false,
+    },
+    {
+      id: "gh-fb-3",
+      rank: 3,
+      title: "拿到一台全新 Linux 服务器后的第一批基础安全配置清单",
+      originalTitle: "First steps on a new server",
+      platform: "Hacker News",
+      points: 540,
+      commentCount: 251,
+      author: "sysadmin_joe",
+      url: "https://news.ycombinator.com/",
+      discussionUrl: "https://news.ycombinator.com/",
+      topComments: [
+        {
+          id: "gh-fb-3-c1",
+          author: "ops_veteran",
+          text: "禁用密码登录、只开密钥认证、配好防火墙和自动安全更新，这四步做好就能挡掉 99% 的自动扫描攻击。",
+          replyCount: 21,
+        },
+        {
+          id: "gh-fb-3-c2",
+          author: "cloud_native",
+          text: "把 SSH 默认端口或者内网穿透加上，日志瞬间清净很多，不用每天看几万条暴力破解记录。",
+          replyCount: 11,
+        },
+        {
+          id: "gh-fb-3-c3",
+          author: "simple_stack",
+          text: "与其每次手动敲命令，不如花半小时写成一份初始化脚本或 Ansible 剧本，以后重装系统省心十年。",
+          replyCount: 6,
+        },
+      ],
       isLive: false,
     },
   ];

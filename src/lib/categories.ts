@@ -4,9 +4,9 @@ export const CATEGORY_LIST: CategoryMeta[] = [
   {
     id: "tech",
     name: "科技前沿",
-    shortName: "科技 · AI",
-    subtitle: "聚焦人工智能、大模型、具身智能与算力突破，全中文呈现",
-    ruleBadge: "AI 前沿 · 中文译编",
+    shortName: "科技 · AI简评",
+    subtitle: "聚焦 AI 前沿动态，全中文呈现并附大白话新闻简评",
+    ruleBadge: "AI 前沿 · 中文简评",
   },
   {
     id: "weibo",
@@ -14,6 +14,13 @@ export const CATEGORY_LIST: CategoryMeta[] = [
     shortName: "微博热搜 Top 10",
     subtitle: "全网社会与文娱公共议题综合热度榜，严格同步前十位",
     ruleBadge: "综合排名前 10",
+  },
+  {
+    id: "global",
+    name: "全球热帖",
+    shortName: "全球热帖 Top 3",
+    subtitle: "海外极客社区（Hacker News）今日最火前三帖及前三热评（已译中文）",
+    ruleBadge: "前三热帖 + 前三热评",
   },
   {
     id: "economy",

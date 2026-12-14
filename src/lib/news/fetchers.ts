@@ -1,5 +1,7 @@
 import {
   EconomyPolicyItem,
+  GlobalHotComment,
+  GlobalHotPostItem,
   MediaSubType,
   MovieMediaItem,
   MusicReleaseItem,
@@ -7,8 +9,10 @@ import {
   TechNewsItem,
   WeiboHotItem,
 } from "../types";
+import { buildPlainTechCommentary } from "./commentary";
 import {
   getFallbackEconomyPolicies,
+  getFallbackGlobalHotTop3,
   getFallbackMoviesByType,
   getFallbackMusicReleases,
   getFallbackTechNews,
@@ -20,6 +24,7 @@ import {
   extractAiTags,
   isAiFrontierNews,
   isDomesticPolicyDocument,
+  stripHtml,
 } from "./filters";
 import {
   buildGoogleNewsRssUrl,
@@ -65,6 +70,7 @@ export async function fetchTechAiNews(todayIso: string): Promise<{
           entry.description && entry.description.length > 15
             ? entry.description.slice(0, 160)
             : `来自 ${entry.source} 的 AI 前沿动态报道，点击阅读中文或原文详情。`,
+        commentary: "",
         source: entry.source,
         url: entry.link || "https://news.google.com/",
         publishedAt: entry.pubDate || todayIso,
@@ -84,6 +90,7 @@ export async function fetchTechAiNews(todayIso: string): Promise<{
         id: `tech-hn-${hit.objectID}`,
         title,
         summary: `海外技术社区 AI 前沿热议（${hit.points ?? 0} 赞 · ${hit.num_comments ?? 0} 评论），涵盖最新模型发布与工程实践。`,
+        commentary: "",
         source: "Hacker News（中译）",
         url:
           hit.url ||
@@ -98,18 +105,20 @@ export async function fetchTechAiNews(todayIso: string): Promise<{
   const deduped = dedupeByTitle(rawItems).slice(0, 8);
 
   if (deduped.length >= 3) {
-    // Translate any English headlines or summaries into Simplified Chinese
+    // Translate any English headlines or summaries into Simplified Chinese and generate plain commentary
     const translated = await Promise.all(
       deduped.map(async (item) => {
         const [cnTitle, cnSummary] = await Promise.all([
           translateToChinese(item.title),
           translateToChinese(item.summary),
         ]);
+        const tags = extractAiTags(cnTitle, cnSummary);
         return {
           ...item,
           title: cnTitle,
           summary: cnSummary,
-          tags: extractAiTags(cnTitle, cnSummary),
+          tags,
+          commentary: buildPlainTechCommentary(cnTitle, cnSummary, tags),
         };
       })
     );
@@ -117,7 +126,7 @@ export async function fetchTechAiNews(todayIso: string): Promise<{
     return {
       items: translated,
       sourceStatus: "live",
-      fetchedFrom: "机器之心 / 量子位 / Google News AI（自动中文译编）",
+      fetchedFrom: "机器之心 / 量子位 / Google News AI（中文简评版）",
     };
   }
 
@@ -126,6 +135,131 @@ export async function fetchTechAiNews(todayIso: string): Promise<{
     sourceStatus: "fallback",
     fetchedFrom: "精选 AI 前沿中文源",
   };
+}
+
+// 1b. 全球热帖（Hacker News 热度排名前三帖子 + 前三条热门评论，翻译成中文）
+interface HnCommentNode {
+  id: number;
+  author?: string | null;
+  text?: string | null;
+  deleted?: boolean;
+  points?: number | null;
+  children?: HnCommentNode[];
+}
+
+export async function fetchGlobalHotTop3(): Promise<{
+  items: GlobalHotPostItem[];
+  sourceStatus: SourceStatus;
+  fetchedFrom: string;
+}> {
+  try {
+    const frontRes = await fetchWithTimeout(
+      "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=15",
+      5000
+    );
+    if (!frontRes.ok) throw new Error("HN front_page failed");
+    const frontJson = (await frontRes.json()) as {
+      hits?: Array<{
+        objectID: string;
+        title?: string;
+        url?: string;
+        author?: string;
+        points?: number;
+        num_comments?: number;
+      }>;
+    };
+
+    const hits = (frontJson.hits ?? [])
+      .filter((h) => h?.title && h?.objectID)
+      .sort((a, b) => (b.points ?? 0) - (a.points ?? 0))
+      .slice(0, 3);
+
+    if (hits.length === 0) throw new Error("No HN hits");
+
+    // Fetch comment trees for the top 3 hottest posts in parallel
+    const itemTrees = await Promise.all(
+      hits.map((h) =>
+        fetchWithTimeout(
+          `https://hn.algolia.com/api/v1/items/${encodeURIComponent(h.objectID)}`,
+          5000
+        )
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null)
+      )
+    );
+
+    const posts: GlobalHotPostItem[] = await Promise.all(
+      hits.map(async (hit, idx) => {
+        const tree = itemTrees[idx] as { children?: HnCommentNode[] } | null;
+        const rawChildren = Array.isArray(tree?.children) ? tree.children : [];
+
+        // Keep valid top-level comments, rank by reply engagement + HN top order
+        const validComments = rawChildren
+          .map((c, orderIdx) => ({
+            node: c,
+            cleanText: c?.text ? stripHtml(String(c.text)) : "",
+            replyCount: Array.isArray(c?.children) ? c.children.length : 0,
+            orderIdx,
+          }))
+          .filter((x) => !x.node.deleted && x.cleanText.length >= 10)
+          .sort((a, b) => {
+            // Balance reply heat with HN's top-voted thread order
+            const scoreA = a.replyCount * 3 - a.orderIdx;
+            const scoreB = b.replyCount * 3 - b.orderIdx;
+            return scoreB - scoreA;
+          })
+          .slice(0, 3);
+
+        const originalTitle = String(hit.title);
+        const [cnTitle, ...cnComments] = await Promise.all([
+          translateToChinese(originalTitle),
+          ...validComments.map((c) =>
+            translateToChinese(
+              c.cleanText.length > 260
+                ? `${c.cleanText.slice(0, 260)}...`
+                : c.cleanText
+            )
+          ),
+        ]);
+
+        const topComments: GlobalHotComment[] = validComments.map((c, cIdx) => ({
+          id: `hn-c-${c.node.id}`,
+          author: String(c.node.author || "匿名用户"),
+          text: cnComments[cIdx] || c.cleanText,
+          replyCount: c.replyCount,
+        }));
+
+        const discussionUrl = `https://news.ycombinator.com/item?id=${encodeURIComponent(hit.objectID)}`;
+
+        return {
+          id: `gh-hn-${hit.objectID}`,
+          rank: idx + 1,
+          title: cnTitle,
+          originalTitle,
+          platform: "Hacker News" as const,
+          points: hit.points ?? 0,
+          commentCount: hit.num_comments ?? 0,
+          author: String(hit.author || "anon"),
+          url: hit.url || discussionUrl,
+          discussionUrl,
+          topComments,
+          isLive: true,
+        };
+      })
+    );
+
+    return {
+      items: posts,
+      sourceStatus: "live",
+      fetchedFrom: "Hacker News 今日前三热帖 + 前三热评（自动中译）",
+    };
+  } catch {
+    return {
+      items: getFallbackGlobalHotTop3(),
+      sourceStatus: "fallback",
+      fetchedFrom: "全球极客热帖精选源",
+    };
+  }
 }
 
 // 2. 微博热搜（综合排名前十）

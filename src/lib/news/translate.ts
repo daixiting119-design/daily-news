@@ -17,7 +17,7 @@ export async function translateToChinese(text: string): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3500);
   try {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=${encodeURIComponent(cleaned.slice(0, 400))}`;
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=${encodeURIComponent(cleaned.slice(0, 600))}`;
     const res = await fetch(url, {
       signal: controller.signal,
       headers: {

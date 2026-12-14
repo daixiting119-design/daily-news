@@ -24,6 +24,7 @@ import {
 import { DailyDigestModal } from "./DailyDigestModal";
 import { AestheticsSection } from "./sections/AestheticsSection";
 import { EconomyPolicySection } from "./sections/EconomyPolicySection";
+import { GlobalHotSection } from "./sections/GlobalHotSection";
 import { MoviesDoubanSection } from "./sections/MoviesDoubanSection";
 import { MusicReleasesSection } from "./sections/MusicReleasesSection";
 import { TechAiSection } from "./sections/TechAiSection";
@@ -289,11 +290,20 @@ export function NewsDashboard({
   const filteredTech = useMemo(() => {
     if (!q) return feed.categories.tech.items;
     return feed.categories.tech.items.filter((i) =>
-      `${i.title} ${i.summary} ${i.source} ${i.tags.join(" ")}`
+      `${i.title} ${i.summary} ${i.commentary} ${i.source} ${i.tags.join(" ")}`
         .toLowerCase()
         .includes(q)
     );
   }, [feed.categories.tech.items, q]);
+
+  const filteredGlobal = useMemo(() => {
+    if (!q) return feed.categories.global.items;
+    return feed.categories.global.items.filter((i) =>
+      `${i.title} ${i.originalTitle} ${i.topComments.map((c) => c.text).join(" ")}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [feed.categories.global.items, q]);
 
   const filteredWeibo = useMemo(() => {
     if (!q) return feed.categories.weibo.items;
@@ -406,7 +416,7 @@ export function NewsDashboard({
             <span className="hidden sm:inline">·</span>
             <span className="hidden items-center gap-1.5 sm:inline-flex">
               <span className="live-dot h-1.5 w-1.5 rounded-full bg-emerald-600" />
-              同步时间 {updatedTimeStr}（{feed.liveCategoriesCount}/6 板块实时）
+              同步时间 {updatedTimeStr}（{feed.liveCategoriesCount}/7 板块实时）
             </span>
           </div>
 
@@ -570,7 +580,18 @@ export function NewsDashboard({
               </div>
             </div>
 
-            {/* Row 2: Domestic Economy Policy Documents */}
+            {/* Row 2: Global Hot Top 3 Posts + Top 3 Comments */}
+            <GlobalHotSection
+              items={filteredGlobal}
+              sourceStatus={feed.categories.global.sourceStatus}
+              fetchedFrom={feed.categories.global.fetchedFrom}
+              compact
+              bookmarks={bookmarkIds}
+              onToggleBookmark={toggleBookmark}
+              onViewAll={() => setActiveTab("global")}
+            />
+
+            {/* Row 3: Domestic Economy Policy Documents */}
             <EconomyPolicySection
               items={filteredEco}
               sourceStatus={feed.categories.economy.sourceStatus}
@@ -635,6 +656,16 @@ export function NewsDashboard({
             items={filteredWeibo}
             sourceStatus={feed.categories.weibo.sourceStatus}
             fetchedFrom={feed.categories.weibo.fetchedFrom}
+            bookmarks={bookmarkIds}
+            onToggleBookmark={toggleBookmark}
+          />
+        )}
+
+        {activeTab === "global" && (
+          <GlobalHotSection
+            items={filteredGlobal}
+            sourceStatus={feed.categories.global.sourceStatus}
+            fetchedFrom={feed.categories.global.fetchedFrom}
             bookmarks={bookmarkIds}
             onToggleBookmark={toggleBookmark}
           />
@@ -769,7 +800,7 @@ export function NewsDashboard({
       <footer className="mx-auto mt-14 max-w-7xl border-t border-slate-200 px-4 pt-6 text-center text-xs text-slate-400 dark:border-slate-800 sm:px-6 lg:px-8">
         <p>每日速递 · DAILY PULSE — 运行于 Cloudflare Workers</p>
         <p className="mt-1">
-          科技前沿（中文） · 微博热搜前十 · 国内经济文件 · 音乐新歌试听 · 当月新上映豆瓣前五 · 审美积累每日名画
+          科技前沿（中文简评） · 微博热搜前十 · 全球热帖前三 · 国内经济文件 · 音乐新歌试听 · 当月新上映豆瓣前五 · 审美积累每日名画
         </p>
       </footer>
 

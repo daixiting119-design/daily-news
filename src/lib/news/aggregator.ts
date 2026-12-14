@@ -1,6 +1,7 @@
 import { DailyFeedPayload } from "../types";
 import {
   fetchEconomyPolicyNews,
+  fetchGlobalHotTop3,
   fetchMoviesDoubanTop5,
   fetchMusicNewReleases,
   fetchTechAiNews,
@@ -57,9 +58,10 @@ export async function getDailyFeed(forceRefresh = false): Promise<DailyFeedPaylo
 
   const ctx = getChinaDateContext();
 
-  const [tech, weibo, economy, music, movies] = await Promise.all([
+  const [tech, weibo, global, economy, music, movies] = await Promise.all([
     fetchTechAiNews(ctx.iso),
     fetchWeiboHotTop10(ctx.iso),
+    fetchGlobalHotTop3(),
     fetchEconomyPolicyNews(ctx.iso),
     fetchMusicNewReleases(ctx.date, ctx.year),
     fetchMoviesDoubanTop5(ctx.year, ctx.monthSlug),
@@ -70,6 +72,7 @@ export async function getDailyFeed(forceRefresh = false): Promise<DailyFeedPaylo
   const liveCategoriesCount = [
     tech.sourceStatus,
     weibo.sourceStatus,
+    global.sourceStatus,
     economy.sourceStatus,
     music.sourceStatus,
     movies.sourceStatus,
@@ -87,6 +90,7 @@ export async function getDailyFeed(forceRefresh = false): Promise<DailyFeedPaylo
     categories: {
       tech,
       weibo,
+      global,
       economy,
       music,
       movies,
@@ -111,10 +115,13 @@ export function buildDailyDigestMarkdown(feed: DailyFeedPayload): string {
   const lines: string[] = [
     `# 每日新闻推送 · ${feed.displayDate} ${feed.weekday}（${feed.edition}）`,
     "",
-    "## 科技前沿 · AI 动态",
+    "## 科技前沿 · AI 动态与简评",
     ...feed.categories.tech.items
       .slice(0, 5)
-      .map((item, i) => `${i + 1}. ${item.title} [${item.tags.join("/")}]`),
+      .map(
+        (item, i) =>
+          `${i + 1}. ${item.title}\n   简评：${item.commentary}`
+      ),
     "",
     "## 微博热搜 · 综合排名前十",
     ...feed.categories.weibo.items
@@ -123,6 +130,12 @@ export function buildDailyDigestMarkdown(feed: DailyFeedPayload): string {
         (item) =>
           `${item.rank}. ${item.hotTag ? `[${item.hotTag}] ` : ""}${item.title}（${item.category} · 热度 ${item.heat}）`
       ),
+    "",
+    "## 全球热帖 · 前三帖子与前三热评（中文）",
+    ...feed.categories.global.items.slice(0, 3).flatMap((post) => [
+      `${post.rank}. ${post.title}（${post.points} 赞 · ${post.commentCount} 评论）`,
+      ...post.topComments.slice(0, 3).map((c) => `   - @${c.author}：${c.text}`),
+    ]),
     "",
     "## 国内经济 · 重要文件",
     ...feed.categories.economy.items

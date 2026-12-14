@@ -1,6 +1,7 @@
 export type NewsCategoryId =
   | "tech"
   | "weibo"
+  | "global"
   | "economy"
   | "music"
   | "movies"
@@ -18,6 +19,7 @@ export interface TechNewsItem {
   id: string;
   title: string;
   summary: string;
+  commentary: string;
   source: string;
   url: string;
   publishedAt: string;
@@ -36,6 +38,28 @@ export interface WeiboHotItem {
   source: string;
   url: string;
   publishedAt: string;
+  isLive: boolean;
+}
+
+export interface GlobalHotComment {
+  id: string;
+  author: string;
+  text: string;
+  replyCount: number;
+}
+
+export interface GlobalHotPostItem {
+  id: string;
+  rank: number;
+  title: string;
+  originalTitle: string;
+  platform: "Hacker News" | "Reddit";
+  points: number;
+  commentCount: number;
+  author: string;
+  url: string;
+  discussionUrl: string;
+  topComments: GlobalHotComment[];
   isLive: boolean;
 }
 
@@ -118,6 +142,11 @@ export interface DailyFeedPayload {
     };
     weibo: {
       items: WeiboHotItem[];
+      sourceStatus: SourceStatus;
+      fetchedFrom: string;
+    };
+    global: {
+      items: GlobalHotPostItem[];
       sourceStatus: SourceStatus;
       fetchedFrom: string;
     };
