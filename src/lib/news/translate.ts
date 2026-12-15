@@ -42,30 +42,30 @@ interface WorkersAiBinding {
   }>;
 }
 
-async function translateBatchViaWorkersAi(
-  texts: string[]
-): Promise<string[] | null> {
+export async function runWorkersAiNumbered(
+  systemPrompt: string,
+  items: string[],
+  maxTokens = 900,
+  temperature = 0.25
+): Promise<Map<number, string> | null> {
+  if (items.length === 0) return null;
   try {
     const { getCloudflareContext } = await import("@opennextjs/cloudflare");
     const ctx = await getCloudflareContext({ async: true });
     const ai = (ctx?.env as { AI?: WorkersAiBinding } | undefined)?.AI;
     if (!ai?.run) return null;
 
-    const numberedInput = texts
-      .map((t, i) => `[${i + 1}] ${applyGlossaryBeforeTranslate(t.replace(/\r?\n/g, " ").trim())}`)
+    const numberedInput = items
+      .map((t, i) => `[${i + 1}] ${t.replace(/\r?\n/g, " ").trim()}`)
       .join("\n");
 
     const result = await ai.run("@cf/mistralai/mistral-small-3.1-24b-instruct", {
       messages: [
-        {
-          role: "system",
-          content:
-            "你是一位资深中文新闻编辑兼海外社交媒体翻译。请把下面以 [1]、[2]... 编号的英文条目逐条意译为自然、地道、口语化且通顺的简体中文（专有名词如 Mar-a-Lago 译作海湖庄园，Bald Eagle 译作白头海雕，遇到英文热梗/反讽要译出原本语气，不要生硬直译）。必须严格保留相同编号 [1]、[2]... 每条一行，不要输出任何额外解释或多余内容。",
-        },
+        { role: "system", content: systemPrompt },
         { role: "user", content: numberedInput },
       ],
-      max_tokens: 900,
-      temperature: 0.25,
+      max_tokens: maxTokens,
+      temperature,
     });
 
     const rawOutput =
@@ -78,23 +78,35 @@ async function translateBatchViaWorkersAi(
     for (const line of rawOutput.split(/\r?\n/)) {
       const m = line.match(/^\s*\[(\d+)\]\s*(.+)$/);
       if (m) {
-        map.set(Number.parseInt(m[1], 10), postProcessTranslation(m[2]));
+        const cleaned = m[2].replace(/^\*\*(.+)\*\*$/, "$1").trim();
+        if (cleaned) {
+          map.set(Number.parseInt(m[1], 10), cleaned);
+        }
       }
     }
 
-    if (map.size === texts.length) {
-      return texts.map((orig, i) => map.get(i + 1) || orig);
-    }
-
-    // Partial recovery if most items matched cleanly
-    if (map.size >= Math.ceil(texts.length / 2)) {
-      return texts.map((orig, i) => map.get(i + 1) || orig);
-    }
-
-    return null;
+    return map.size > 0 ? map : null;
   } catch {
     return null;
   }
+}
+
+async function translateBatchViaWorkersAi(
+  texts: string[]
+): Promise<string[] | null> {
+  const prepared = texts.map((t) => applyGlossaryBeforeTranslate(t));
+  const map = await runWorkersAiNumbered(
+    "你是一位资深中文新闻编辑兼海外社交媒体翻译。请把下面以 [1]、[2]... 编号的英文条目逐条意译为自然、地道、口语化且通顺的简体中文（专有名词如 Mar-a-Lago 译作海湖庄园，Bald Eagle 译作白头海雕，遇到英文热梗/反讽要译出原本语气，不要生硬直译）。必须严格保留相同编号 [1]、[2]... 每条一行，不要输出任何额外解释或多余内容。",
+    prepared,
+    900,
+    0.25
+  );
+  if (!map || map.size < Math.ceil(texts.length / 2)) return null;
+
+  return texts.map((orig, i) => {
+    const val = map.get(i + 1);
+    return val ? postProcessTranslation(val) : orig;
+  });
 }
 
 async function callGoogleTranslate(text: string): Promise<string | null> {

@@ -1,7 +1,43 @@
+import { runWorkersAiNumbered } from "./translate";
+
 /**
  * Generates plain, conversational Chinese commentary ("大白话简评") for Tech AI news
  * so readers immediately grasp what happened and why it matters without tech jargon.
+ * Prefers Cloudflare Workers AI batch generation so each commentary matches its exact article.
  */
+
+export async function buildPlainTechCommentariesBatch(
+  items: Array<{ title: string; summary: string; tags: string[] }>
+): Promise<string[]> {
+  if (items.length === 0) return [];
+
+  const inputs = items.map((item) => {
+    const cleanTitle = item.title.replace(/\s+/g, " ").trim();
+    const cleanSummary = item.summary.replace(/\s+/g, " ").trim();
+    const isRedundant =
+      !cleanSummary ||
+      cleanSummary.startsWith(cleanTitle.slice(0, Math.min(18, cleanTitle.length))) ||
+      cleanSummary.includes("点击阅读详情");
+    return isRedundant
+      ? `标题：${cleanTitle}`
+      : `标题：${cleanTitle}｜摘要：${cleanSummary.slice(0, 180)}`;
+  });
+
+  const map = await runWorkersAiNumbered(
+    "你是一位懂技术但表达极接地气的科技新闻编辑，正在给普通读者写「大白话简评」。请针对下面 [1]、[2]... 编号的每条 AI 科技新闻，分别写出 1 句 35-70 字的简体中文简评：必须紧扣该条新闻本身的具体人物、公司、技术或事件，说明「这件事到底讲了啥、为啥值得关注」；严禁套用空洞万能句，严禁各条回复雷同，严禁编造原文没有的数字或事实。必须严格保留相同编号 [1]、[2]... 每条一行，不要输出额外解释。",
+    inputs,
+    1100,
+    0.35
+  );
+
+  return items.map((item, idx) => {
+    const aiLine = map?.get(idx + 1)?.trim();
+    if (aiLine && aiLine.length >= 15) {
+      return aiLine;
+    }
+    return buildPlainTechCommentary(item.title, item.summary, item.tags);
+  });
+}
 
 export function buildPlainTechCommentary(
   title: string,
@@ -10,46 +46,53 @@ export function buildPlainTechCommentary(
 ): string {
   const text = `${title} ${summary}`.toLowerCase();
 
-  // Specific topic-aware plain commentary
-  if (/禁止|下架|限制|封杀|诉讼|垄断|版权|监管/.test(text)) {
-    return "说白了就是平台规则和AI工具之间开始“抢地盘”了。大厂想把流量和入口握在自己手里，第三方AI应用以后想接入系统权限会越来越难。";
+  if (/竞赛|获奖|夺得|金牌|第一|大赛|公开赛|挑战赛/.test(text)) {
+    return `这条讲的是「${title.slice(0, 22)}${title.length > 22 ? "…" : ""}」相关赛事与人才培养进展，说明高校和年轻开发者正成为 AI 实战创新的主力。`;
   }
 
-  if (/开源|github|权重|免费|本地部署/.test(text)) {
-    return "大白话就是“顶级技术免费公开了”。以前得花钱买大厂接口才能用的能力，现在开发者和普通公司也能自己拿来改、拿来用，AI的使用门槛又降了一截。";
+  if (/交流会|论坛|峰会|大会|研讨会|落地|基地/.test(text)) {
+    return "大白话来看，这是行业或科研机构在推动 AI 从概念走向实际应用场景落地，重点在产业协同与实际示范效果。";
+  }
+
+  if (/禁止|下架|限制|封杀|诉讼|垄断|版权|监管/.test(text)) {
+    return "说白了就是平台规则和 AI 工具之间在划定边界，大厂把控入口，第三方工具接入与合规门槛正在变高。";
+  }
+
+  if (/开源|github|权重|本地部署/.test(text)) {
+    return "大白话就是把核心模型或工具开放给开发者免费使用和二改，中小企业与个人玩家也能低成本上手。";
   }
 
   if (/降价|成本|性价比|便宜|省钱|混推/.test(text)) {
-    return "核心就一个字：省钱。以前跑大模型算力贵得吓人，现在用更聪明的调度和硬件方案把成本打下来了，以后我们用到的AI工具只会更便宜、更快。";
+    return "核心就一点：把大模型运行成本打下来，同样的钱能跑更多任务，日常使用的 AI 工具响应更快、费用更低。";
   }
 
-  if (/算力|芯片|gpu|物理墙|英伟达|nvidia|硬件/.test(text)) {
-    return "意思是光靠堆显卡已经快到头了，芯片和算力必须从底层技术上想新办法。谁先把下一代算力瓶颈打通，谁就能在接下来的AI竞赛里占上风。";
+  if (/算力|芯片|gpu|昇腾|英伟达|nvidia|硬件/.test(text)) {
+    return "重点落在底层芯片与算力供给上——不管是联合训练还是国产替代，谁掌握更稳更强的算力底座，模型迭代就越占主动。";
   }
 
   if (/agent|智能体|代理|操作手机|自动化|工作流|mcp/.test(text)) {
-    return "简单理解，AI正在从“只会陪你聊天”变成“直接帮你动手干活”。不管是点手机App还是写代码改文件，以后很多重复操作都能直接交给AI跑腿。";
+    return "简单说，AI 正在从“陪聊工具”升级成“能替你连续执行任务的数字助手”，重点是帮人省掉重复操作。";
   }
 
-  if (/编程|代码|coding|测试|自我测试|ide|cursor/.test(text)) {
-    return "对写代码的人来说是个实用信号：AI不再只是帮你补全几行代码，而是开始自己写、自己测、自己改错，一个人就能顶过去一个小团队的活。";
+  if (/编程|代码|coding|codex|测试|ide|cursor|trae/.test(text)) {
+    return "对写代码和做产品的人很实用：AI 已经能参与实际开发与协同改错，一个人或小团队的产出效率明显放大。";
   }
 
   if (/视频|图像|多模态|语音|生图|视觉/.test(text)) {
-    return "意思就是AI的“眼睛和耳朵”越来越灵了，看懂画面和听懂说话几乎没有延迟，离真正能边看屏幕边随时陪你沟通的助手又近了一步。";
+    return "核心看点是 AI 看画面和听语音的联动变强了，交互更像日常面对面沟通，不再局限在打字对话框里。";
   }
 
-  if (/机器人|具身|自动驾驶|物理/.test(text)) {
-    return "说白了就是AI不再只待在电脑屏幕里，而是开始真正长出“手脚”去适应现实世界，叠衣服、拿东西、干精细活的本事越来越像人了。";
+  if (/机器人|具身|自动驾驶/.test(text)) {
+    return "说白了就是让 AI 结合硬件真正进入现实场景干活，从看懂环境到做出精准动作都在加速成熟。";
   }
 
   if (/趋势|年度|报告|预测/.test(text)) {
-    return "相当于一份行业“风向标总结”，能帮我们快速看清明年AI圈大家到底在卷什么、哪些方向是真有机会落地的，不用被天天刷屏的杂音带偏。";
+    return "相当于一份行业阶段复盘，帮你快速看清技术主线往哪走、哪些方向真在落地。";
   }
 
   if (tags.includes("大模型")) {
-    return "一句话总结：大模型又在变聪明或者变好用了。现在的比拼已经不只是跑分高一点，而是谁更稳、更省钱、更能解决实际工作里的麻烦事。";
+    return "这条聚焦大模型能力或架构的新一步演进，关键看点在于实际效果更稳、推理更快、也更贴近真实需求。";
   }
 
-  return "大白话来看，这项进展主要是在帮AI变得更实用、门槛更低。技术迭代很快，真正能直接省时间、省成本的工具才最值得普通人关注。";
+  return "这条新闻反映了 AI 在具体场景或科研上的最新动作，值得重点关注其后续真实应用效果。";
 }

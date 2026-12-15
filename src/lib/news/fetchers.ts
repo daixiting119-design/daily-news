@@ -9,7 +9,7 @@ import {
   TechNewsItem,
   WeiboHotItem,
 } from "../types";
-import { buildPlainTechCommentary } from "./commentary";
+import { buildPlainTechCommentariesBatch } from "./commentary";
 import {
   getFallbackEconomyPolicies,
   getFallbackGlobalHotTop3,
@@ -108,28 +108,41 @@ export async function fetchTechAiNews(todayIso: string): Promise<{
   const deduped = dedupeByTitle(rawItems).slice(0, 8);
 
   if (deduped.length >= 3) {
-    // Translate any English headlines or summaries into Simplified Chinese and generate plain commentary
-    const translated = await Promise.all(
-      deduped.map(async (item) => {
-        const [cnTitle, cnSummary] = await Promise.all([
-          translateToChinese(item.title),
-          translateToChinese(item.summary),
-        ]);
-        const tags = extractAiTags(cnTitle, cnSummary);
-        return {
-          ...item,
-          title: cnTitle,
-          summary: cnSummary,
-          tags,
-          commentary: buildPlainTechCommentary(cnTitle, cnSummary, tags),
-        };
-      })
+    // Batch-translate any English titles/summaries and then generate per-article Workers AI commentaries
+    const [cnTitles, cnSummaries] = await Promise.all([
+      translateBatchToChinese(deduped.map((i) => i.title)),
+      translateBatchToChinese(deduped.map((i) => i.summary)),
+    ]);
+
+    const prepared = deduped.map((item, idx) => {
+      const cnTitle = cnTitles[idx] || item.title;
+      const cnSummary = cnSummaries[idx] || item.summary;
+      const tags = extractAiTags(cnTitle, cnSummary);
+      return {
+        ...item,
+        title: cnTitle,
+        summary: cnSummary,
+        tags,
+      };
+    });
+
+    const commentaries = await buildPlainTechCommentariesBatch(
+      prepared.map((i) => ({
+        title: i.title,
+        summary: i.summary,
+        tags: i.tags,
+      }))
     );
 
+    const enriched = prepared.map((item, idx) => ({
+      ...item,
+      commentary: commentaries[idx] || item.commentary,
+    }));
+
     return {
-      items: translated,
+      items: enriched,
       sourceStatus: "live",
-      fetchedFrom: "机器之心 / 量子位 / Google News AI（中文简评版）",
+      fetchedFrom: "机器之心 / 量子位 / Google News AI（AI 逐条简评）",
     };
   }
 
