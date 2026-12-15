@@ -14,6 +14,12 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="zh-CN" suppressHydrationWarning>
+      <head>
+        <meta
+          httpEquiv="Content-Security-Policy"
+          content="upgrade-insecure-requests"
+        />
+      </head>
       <body className="min-h-screen bg-white text-slate-900 antialiased selection:bg-red-100 selection:text-red-900 dark:bg-[#0b0f17] dark:text-slate-100 dark:selection:bg-red-900/40">
         {children}
       </body>

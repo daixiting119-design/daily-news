@@ -275,6 +275,31 @@ export function NewsDashboard({
       return;
     }
 
+    // Synchronous autoplay path for NetEase full MP3 stream (preserves browser user-gesture token!)
+    if (prefer === "netease" && item.neteaseId && audio) {
+      setYoutubeVideoId(null);
+      setNeteaseEmbedId(null);
+      setPlayerMode("audio");
+      setPlayerSourceLabel("网易云音乐 · 完整版");
+      setCurrentTrack(item);
+      setAudioProgress(0);
+      setAudioDuration(item.durationSec && item.durationSec > 0 ? item.durationSec : 240);
+      audio.src = `/api/music/stream?id=${encodeURIComponent(item.neteaseId)}`;
+      audio
+        .play()
+        .then(() => setIsPlaying(true))
+        .catch(() => {
+          // If MP3 stream is VIP-locked or blocked, fall back to NetEase official embed or YouTube
+          setIsPlaying(false);
+          if (item.neteaseId) {
+            setPlayerMode("netease_embed");
+            setNeteaseEmbedId(item.neteaseId);
+            setPlayerSourceLabel("网易云音乐 · 官方播放器");
+          }
+        });
+      return;
+    }
+
     setLoadingMusicId(item.id);
     try {
       const cleanTitle = item.title.replace(/[《》]/g, "");
@@ -302,26 +327,17 @@ export function NewsDashboard({
         source?: string;
       };
 
-      if (data.mode === "audio" && data.url && audio) {
-        setYoutubeVideoId(null);
-        setNeteaseEmbedId(null);
-        setPlayerMode("audio");
-        setPlayerSourceLabel(data.source || "网易云音乐 · 完整版");
-        setCurrentTrack(item);
-        setAudioProgress(0);
-        if (data.durationSec && data.durationSec > 0) {
-          setAudioDuration(data.durationSec);
-        } else if (item.durationSec) {
-          setAudioDuration(item.durationSec);
+      if (data.mode === "youtube" && data.videoId) {
+        if (audio) {
+          audio.pause();
+          audio.currentTime = 0;
         }
-        audio.src = data.url;
-        audio
-          .play()
-          .then(() => setIsPlaying(true))
-          .catch(() => {
-            setIsPlaying(false);
-            showToast("音频加载受限，可点击 YT 按钮用 YouTube 播放完整版");
-          });
+        setNeteaseEmbedId(null);
+        setPlayerMode("youtube");
+        setYoutubeVideoId(data.videoId);
+        setPlayerSourceLabel(data.source || "YouTube · 完整版");
+        setCurrentTrack(item);
+        setIsPlaying(true);
       } else if (data.mode === "netease_embed" && data.neteaseId) {
         if (audio) {
           audio.pause();
@@ -331,17 +347,6 @@ export function NewsDashboard({
         setNeteaseEmbedId(data.neteaseId);
         setPlayerMode("netease_embed");
         setPlayerSourceLabel(data.source || "网易云音乐 · 官方播放器");
-        setCurrentTrack(item);
-        setIsPlaying(true);
-      } else if (data.mode === "youtube" && data.videoId) {
-        if (audio) {
-          audio.pause();
-          audio.currentTime = 0;
-        }
-        setNeteaseEmbedId(null);
-        setPlayerMode("youtube");
-        setYoutubeVideoId(data.videoId);
-        setPlayerSourceLabel(data.source || "YouTube · 完整版");
         setCurrentTrack(item);
         setIsPlaying(true);
       } else {
@@ -510,6 +515,7 @@ export function NewsDashboard({
       {/* Hidden shared HTML5 Audio Element */}
       <audio
         ref={audioRef}
+        preload="auto"
         onTimeUpdate={(e) => {
           const el = e.currentTarget;
           setAudioProgress(el.currentTime);
@@ -523,7 +529,10 @@ export function NewsDashboard({
         }}
         onError={() => {
           setIsPlaying(false);
-          showToast("音频加载失败，可点击 YT 按钮切换 YouTube 完整版");
+          if (currentTrack && playerMode === "audio") {
+            showToast("该曲目直连受限，正在尝试为您切换播放源...");
+            handlePlayTrack(currentTrack, "youtube");
+          }
         }}
       />
 
@@ -1025,6 +1034,7 @@ export function NewsDashboard({
               <iframe
                 title={`${currentTrack.artist} - ${currentTrack.title}`}
                 className="h-[86px] w-full border-0"
+                allow="autoplay"
                 src={`https://music.163.com/outchain/player?type=2&id=${neteaseEmbedId}&auto=1&height=66`}
               />
             </div>
