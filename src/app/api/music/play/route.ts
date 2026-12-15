@@ -105,15 +105,35 @@ async function resolveYoutubeVideoId(query: string): Promise<string | null> {
         ?.sectionListRenderer?.contents?.[0]?.itemSectionRenderer?.contents ??
       [];
 
+    const embeddableCandidates: string[] = [];
     for (const entry of contents) {
       const v = entry?.videoRenderer;
       if (!v?.videoId) continue;
       const secs = parseLengthToSeconds(v.lengthText?.simpleText);
       if (secs !== null && secs > 720) continue;
-      return v.videoId;
+      embeddableCandidates.push(v.videoId);
+      if (embeddableCandidates.length >= 4) break;
     }
 
-    return contents.find((c) => c?.videoRenderer?.videoId)?.videoRenderer?.videoId ?? null;
+    for (const vid of embeddableCandidates) {
+      try {
+        const oe = await fetch(
+          `https://www.youtube.com/oembed?url=${encodeURIComponent(
+            `https://www.youtube.com/watch?v=${vid}`
+          )}&format=json`,
+          { signal: controller.signal }
+        );
+        if (oe.ok) return vid;
+      } catch {
+        return vid;
+      }
+    }
+
+    return (
+      embeddableCandidates[0] ??
+      contents.find((c) => c?.videoRenderer?.videoId)?.videoRenderer?.videoId ??
+      null
+    );
   } catch {
     return null;
   } finally {

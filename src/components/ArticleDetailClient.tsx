@@ -20,6 +20,7 @@ import {
   FEED_CACHE_KEY,
   findItemInFeed,
 } from "@/lib/detail";
+import { YoutubeEmbedPlayer } from "./YoutubeEmbedPlayer";
 import {
   AestheticPaintingItem,
   DailyFeedPayload,
@@ -361,29 +362,49 @@ export function ArticleDetailClient({
       return;
     }
 
+    if (prefer === "youtube" && track.youtubeVideoId) {
+      audioRef.current?.pause();
+      setMusicPlaying(false);
+      setNeteaseEmbedId(null);
+      setMusicMode("youtube");
+      setYoutubeId(track.youtubeVideoId);
+      setMusicLabel("YouTube 完整版");
+      return;
+    }
+
     setMusicLoading(true);
     try {
       const params = new URLSearchParams({
-        title: track.title,
-        artist: track.artist,
+        q: `${track.artist} ${track.title.replace(/[《》]/g, "")}`.trim(),
         prefer,
       });
-      if (track.neteaseId) params.set("neteaseId", track.neteaseId);
-      if (track.youtubeVideoId) params.set("youtubeId", track.youtubeVideoId);
+      if (track.neteaseId) params.set("id", track.neteaseId);
 
       const res = await fetch(`/api/music/play?${params.toString()}`);
-      const data = await res.json();
-      if (data.mode === "youtube" && data.youtubeId) {
+      if (!res.ok) {
+        showToast("未找到可播放的 YouTube 音源");
+        return;
+      }
+      const data = (await res.json()) as {
+        mode?: string;
+        videoId?: string;
+        neteaseId?: string;
+        source?: string;
+      };
+      if (data.mode === "youtube" && data.videoId) {
         audioRef.current?.pause();
         setMusicPlaying(false);
+        setNeteaseEmbedId(null);
         setMusicMode("youtube");
-        setYoutubeId(data.youtubeId);
-        setMusicLabel("YouTube 完整版");
+        setYoutubeId(data.videoId);
+        setMusicLabel(data.source || "YouTube 完整版");
       } else if (data.mode === "netease_embed" && data.neteaseId) {
         audioRef.current?.pause();
         setMusicPlaying(false);
+        setYoutubeId(null);
         setMusicMode("netease_embed");
         setNeteaseEmbedId(data.neteaseId);
+        setMusicLabel(data.source || "网易云音乐 · 官方播放器");
       }
     } finally {
       setMusicLoading(false);
@@ -690,13 +711,11 @@ export function ArticleDetailClient({
               </span>
             </div>
 
-            <div className="aspect-video w-full overflow-hidden border border-slate-200 bg-black dark:border-slate-800">
-              <iframe
-                className="h-full w-full"
-                src={`https://www.youtube.com/embed/${videoItem.videoId}`}
+            <div className="overflow-hidden border border-slate-200 bg-black dark:border-slate-800">
+              <YoutubeEmbedPlayer
+                videoId={videoItem.videoId}
                 title={videoItem.title}
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
+                autoplay={false}
               />
             </div>
 
@@ -846,13 +865,11 @@ export function ArticleDetailClient({
             )}
 
             {musicMode === "youtube" && youtubeId && (
-              <div className="mt-4 aspect-video w-full overflow-hidden bg-black">
-                <iframe
-                  className="h-full w-full"
-                  src={`https://www.youtube.com/embed/${youtubeId}?autoplay=1`}
+              <div className="mt-4 overflow-hidden border border-slate-200 bg-black dark:border-slate-800">
+                <YoutubeEmbedPlayer
+                  videoId={youtubeId}
                   title={musicItem.title}
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                  allowFullScreen
+                  autoplay
                 />
               </div>
             )}

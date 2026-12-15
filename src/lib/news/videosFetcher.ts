@@ -140,6 +140,20 @@ function extractYoutubeVideosFromHtml(html: string, limit = 8): YtParsedVideo[] 
   }
 }
 
+async function isYoutubeEmbeddable(videoId: string): Promise<boolean> {
+  try {
+    const res = await fetchWithTimeout(
+      `https://www.youtube.com/oembed?url=${encodeURIComponent(
+        `https://www.youtube.com/watch?v=${videoId}`
+      )}&format=json`,
+      1600
+    );
+    return res.ok;
+  } catch {
+    return true;
+  }
+}
+
 async function fetchTopYoutubeForQuery(query: string): Promise<YtParsedVideo | null> {
   try {
     const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&sp=EgIIAw%3D%3D&gl=US&hl=en`;
@@ -148,11 +162,15 @@ async function fetchTopYoutubeForQuery(query: string): Promise<YtParsedVideo | n
     });
     if (!res.ok) return null;
     const html = await res.text();
-    const candidates = extractYoutubeVideosFromHtml(html, 6);
-    if (candidates.length === 0) return null;
-
-    // Pick highest-view candidate among top relevant matches
-    return [...candidates].sort((a, b) => b.viewNum - a.viewNum)[0];
+    const candidates = extractYoutubeVideosFromHtml(html, 6).sort(
+      (a, b) => b.viewNum - a.viewNum
+    );
+    for (const candidate of candidates.slice(0, 3)) {
+      if (await isYoutubeEmbeddable(candidate.videoId)) {
+        return candidate;
+      }
+    }
+    return candidates[0] ?? null;
   } catch {
     return null;
   }

@@ -30,6 +30,7 @@ import {
   MusicReleaseItem,
   NewsCategoryId,
 } from "@/lib/types";
+import { YoutubeEmbedPlayer } from "./YoutubeEmbedPlayer";
 import { GlobalHotSection } from "./sections/GlobalHotSection";
 import { TechAiSection } from "./sections/TechAiSection";
 import { WeiboHotSection } from "./sections/WeiboHotSection";
@@ -1562,15 +1563,12 @@ export function NewsDashboard({
               <X className="h-4 w-4" />
             </button>
           </div>
-          <div className="aspect-video w-full bg-black">
-            <iframe
-              className="h-full w-full"
-              src={`https://www.youtube.com/embed/${youtubeVideoId}?autoplay=1`}
-              title={`${currentTrack.artist} - ${currentTrack.title}`}
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-              allowFullScreen
-            />
-          </div>
+          <YoutubeEmbedPlayer
+            videoId={youtubeVideoId}
+            title={`${currentTrack.artist} - ${currentTrack.title}`}
+            autoplay
+            compact
+          />
         </div>
       )}
 
