@@ -101,6 +101,7 @@ export function ArticleDetailClient({
   const [showOriginal, setShowOriginal] = useState(false);
   const [articleLoading, setArticleLoading] = useState(true);
   const [articleData, setArticleData] = useState<ArticleApiPayload | null>(null);
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   // Music inline playback inside detail page
@@ -225,6 +226,7 @@ export function ArticleDetailClient({
 
     setArticleLoading(true);
     setArticleData(null);
+    setBrokenImages({});
 
     const params = new URLSearchParams({
       c: activeCategory,
@@ -803,23 +805,34 @@ export function ArticleDetailClient({
           </div>
         )}
 
-        {/* Extracted Images (Articles & Social Posts) */}
+        {/* Extracted Images (Articles & Social Posts, proxied for hotlink/HTTP resilience) */}
         {articleData?.images && articleData.images.length > 0 && (
           <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {articleData.images.slice(0, 4).map((imgUrl, idx) => (
-              <div
-                key={idx}
-                className="overflow-hidden border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900"
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={imgUrl}
-                  alt={`${resolvedTitle} 配图 ${idx + 1}`}
-                  className="max-h-80 w-full object-contain"
-                  loading="lazy"
-                />
-              </div>
-            ))}
+            {articleData.images
+              .slice(0, 4)
+              .filter((imgUrl) => !brokenImages[imgUrl])
+              .map((imgUrl, idx) => {
+                const proxied = `/api/image?url=${encodeURIComponent(imgUrl)}${
+                  resolvedUrl ? `&ref=${encodeURIComponent(resolvedUrl)}` : ""
+                }`;
+                return (
+                  <div
+                    key={imgUrl}
+                    className="overflow-hidden border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={proxied}
+                      alt={`${resolvedTitle} 配图 ${idx + 1}`}
+                      className="max-h-80 w-full object-contain"
+                      loading="lazy"
+                      onError={() =>
+                        setBrokenImages((prev) => ({ ...prev, [imgUrl]: true }))
+                      }
+                    />
+                  </div>
+                );
+              })}
           </div>
         )}
 

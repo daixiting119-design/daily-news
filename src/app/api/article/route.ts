@@ -103,6 +103,24 @@ function extractContainerBlock(html: string): string | null {
   return null;
 }
 
+const IGNORE_IMAGE_RE =
+  /logo|icon|favicon|avatar|qrcode|qr_|wx_qr|loading|placeholder|spacer|blank|1x1|badge|\.svg(?:[?#]|$)/i;
+
+function normalizeArticleImageUrl(rawSrc: string, baseUrl: string): string | null {
+  const decoded = decodeHtmlEntities(rawSrc).trim();
+  if (!decoded || decoded.startsWith("data:")) return null;
+  try {
+    const resolved = new URL(decoded, baseUrl).toString();
+    if (!resolved.startsWith("http://") && !resolved.startsWith("https://")) {
+      return null;
+    }
+    if (IGNORE_IMAGE_RE.test(resolved)) return null;
+    return resolved;
+  } catch {
+    return null;
+  }
+}
+
 function extractArticleFromHtml(
   html: string,
   baseUrl: string,
@@ -115,30 +133,47 @@ function extractArticleFromHtml(
   const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
   const title = titleMatch ? stripTags(titleMatch[1]) : "";
 
-  // Check og:image
-  const images: string[] = [];
-  const ogImg =
-    html.match(
-      /<meta[^>]+(?:property|name)=["']og:image["'][^>]+content=["']([^"']+)["']/i
-    )?.[1] ||
-    html.match(
-      /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']og:image["']/i
-    )?.[1];
-  if (ogImg) {
-    try {
-      const resolved = new URL(ogImg, baseUrl).toString();
-      if (resolved.startsWith("http")) images.push(resolved);
-    } catch {
-      // ignore
-    }
-  }
-
   // Strip scripts, styles, nav, header, footer, aside, form
   const cleanedHtml = html
     .replace(/<(script|style|noscript|svg|nav|header|footer|aside|form)[^>]*>[\s\S]*?<\/\1>/gi, " ")
     .replace(/<!--[\s\S]*?-->/g, " ");
 
   const containerBlock = extractContainerBlock(cleanedHtml);
+
+  // Extract article body images first (handles lazy-loaded data-original / data-src / src & decodes HTML entities)
+  const images: string[] = [];
+  const seenImgs = new Set<string>();
+  const addImage = (rawSrc?: string) => {
+    if (!rawSrc || images.length >= 4) return;
+    const norm = normalizeArticleImageUrl(rawSrc, baseUrl);
+    if (!norm || seenImgs.has(norm)) return;
+    seenImgs.add(norm);
+    images.push(norm);
+  };
+
+  const imgScope = containerBlock || cleanedHtml;
+  for (const m of imgScope.matchAll(/<img\b([^>]+)>/gi)) {
+    const attrs = m[1];
+    const lazySrc =
+      attrs.match(/\bdata-original=["']([^"']+)["']/i)?.[1] ||
+      attrs.match(/\bdata-src=["']([^"']+)["']/i)?.[1] ||
+      attrs.match(/\bdata-actualsrc=["']([^"']+)["']/i)?.[1] ||
+      attrs.match(/\bsrc=["']([^"']+)["']/i)?.[1];
+    addImage(lazySrc);
+    if (images.length >= 4) break;
+  }
+
+  // Fallback to og:image only if body container had fewer than 1 non-logo image
+  if (images.length === 0) {
+    const ogImg =
+      html.match(
+        /<meta[^>]+(?:property|name)=["']og:image["'][^>]+content=["']([^"']+)["']/i
+      )?.[1] ||
+      html.match(
+        /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']og:image["']/i
+      )?.[1];
+    addImage(ogImg);
+  }
   const extractParasFromScope = (scope: string): string[] => {
     const matches = [
       ...scope.matchAll(/<(?:p|h2|h3|blockquote)[^>]*>([\s\S]*?)<\/(?:p|h2|h3|blockquote)>/gi),
@@ -350,6 +385,9 @@ async function fetchBlueskyThreadDetail(
     for (const img of mainPost.embed?.images ?? mainPost.embed?.media?.images ?? []) {
       const src = img.fullsize || img.thumb;
       if (src) images.push(src);
+    }
+    if (images.length === 0 && mainPost.embed?.external?.thumb) {
+      images.push(mainPost.embed.external.thumb);
     }
 
     const rawReplies = (json.thread?.replies ?? [])
@@ -662,7 +700,7 @@ export async function GET(req: NextRequest) {
   const wantDebug = searchParams.get("debug") === "1";
   const debugInfo: Record<string, unknown> | undefined = wantDebug ? {} : undefined;
 
-  const cacheKey = `v5|${category}|${neteaseId}|${url}|${title.slice(0, 40)}`;
+  const cacheKey = `v6|${category}|${neteaseId}|${url}|${title.slice(0, 40)}`;
   const cached = !wantDebug ? articleCache.get(cacheKey) : undefined;
   if (cached && Date.now() < cached.expiresAt) {
     return NextResponse.json(cached.payload, {
