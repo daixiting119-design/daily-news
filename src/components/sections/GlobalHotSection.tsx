@@ -1,7 +1,7 @@
 "use client";
 
-import React from "react";
-import { ArrowUpRight, Bookmark } from "lucide-react";
+import React, { useState } from "react";
+import { ArrowUpRight, Bookmark, ChevronDown, ChevronUp, Languages } from "lucide-react";
 import { GlobalHotPostItem, SourceStatus } from "@/lib/types";
 import { SectionHeader } from "./SectionHeader";
 
@@ -21,6 +21,11 @@ interface Props {
   onViewAll?: () => void;
 }
 
+function formatPoints(n: number): string {
+  if (n >= 10000) return `${(n / 10000).toFixed(1)}万`;
+  return String(n);
+}
+
 export function GlobalHotSection({
   items,
   sourceStatus,
@@ -31,13 +36,23 @@ export function GlobalHotSection({
   onViewAll,
 }: Props) {
   const top3 = items.slice(0, 3);
+  const [expandedComments, setExpandedComments] = useState<Record<string, boolean>>({});
+  const [showOriginalMap, setShowOriginalMap] = useState<Record<string, boolean>>({});
+
+  const toggleComments = (id: string) => {
+    setExpandedComments((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const toggleOriginal = (id: string) => {
+    setShowOriginalMap((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
 
   return (
     <section>
       <SectionHeader
         title="全球热帖"
-        ruleBadge="前三热帖 + 前三热评"
-        subtitle="海外极客社区（Hacker News）今日最热 3 帖及高赞评论（中文译编）"
+        ruleBadge="Reddit 前三帖 + 前三神评"
+        subtitle="聚焦 Reddit 全站今日最热 3 条话题（含社会、冷知识、科技与日常讨论），附中文译编"
         sourceStatus={sourceStatus}
         fetchedFrom={fetchedFrom}
         onViewAll={compact ? onViewAll : undefined}
@@ -53,48 +68,79 @@ export function GlobalHotSection({
             const rank = idx + 1;
             const saved = bookmarks.has(post.id);
             const comments = post.topComments.slice(0, 3);
+            const isCommentsOpen = !compact || Boolean(expandedComments[post.id]);
+            const showOriginal = Boolean(showOriginalMap[post.id]);
 
             return (
               <li key={post.id} className="py-4">
-                {/* Headline Row */}
                 <div className="flex items-start justify-between gap-4">
                   <div className="flex min-w-0 flex-1 items-baseline gap-3">
                     <span className="shrink-0 font-mono text-sm font-bold text-[#c8102e] dark:text-red-400">
                       {String(rank).padStart(2, "0")}
                     </span>
                     <div className="min-w-0 flex-1">
+                      <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                        <span className="bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-white dark:bg-slate-200 dark:text-slate-950">
+                          {post.subreddit || post.platform}
+                        </span>
+                        <span className="font-mono">
+                          {formatPoints(post.points)} 赞 · {post.commentCount} 评
+                        </span>
+                      </div>
+
                       <a
-                        href={post.url}
+                        href={post.discussionUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        title={post.originalTitle}
-                        className="text-[15px] font-bold leading-snug text-slate-950 transition-colors hover:text-[#c8102e] dark:text-white dark:hover:text-red-400"
+                        className="block text-[15px] font-bold leading-snug text-slate-950 transition-colors hover:text-[#c8102e] dark:text-white dark:hover:text-red-400"
                       >
-                        {post.title}
+                        {showOriginal ? post.originalTitle : post.title}
                       </a>
+
+                      {post.plainSummary && (
+                        <p className="mt-1.5 border-l-2 border-[#c8102e] bg-slate-50 px-2.5 py-1.5 text-xs leading-relaxed text-slate-600 dark:bg-slate-900/60 dark:text-slate-300">
+                          <span className="mr-1 font-semibold text-[#c8102e] dark:text-red-400">
+                            导读：
+                          </span>
+                          {post.plainSummary}
+                        </p>
+                      )}
                     </div>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-3 text-[11px] text-slate-400">
-                    <span className="hidden font-mono sm:inline">
-                      {post.points} 赞 · {post.commentCount} 评
-                    </span>
+                  <div className="flex shrink-0 items-center gap-2 text-[11px] text-slate-400">
+                    <button
+                      type="button"
+                      onClick={() => toggleOriginal(post.id)}
+                      className={`inline-flex items-center gap-0.5 border px-1.5 py-0.5 text-[10px] transition-colors ${
+                        showOriginal
+                          ? "border-[#c8102e] text-[#c8102e]"
+                          : "border-slate-200 text-slate-500 hover:border-slate-400 dark:border-slate-700 dark:text-slate-400"
+                      }`}
+                      title="切换英文原文 / 中文翻译"
+                    >
+                      <Languages className="h-3 w-3" />
+                      {showOriginal ? "看译文" : "原文"}
+                    </button>
+
                     <a
                       href={post.discussionUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-0.5 text-slate-600 hover:text-[#c8102e] dark:text-slate-400"
+                      title="打开原帖讨论"
                     >
-                      讨论
+                      原帖
                       <ArrowUpRight className="h-3 w-3" />
                     </a>
+
                     <button
                       type="button"
                       onClick={() =>
                         onToggleBookmark({
                           id: post.id,
                           title: post.title,
-                          category: "全球热帖 Top 3",
+                          category: `全球热帖 · ${post.subreddit || post.platform}`,
                           url: post.discussionUrl,
                           source: post.platform,
                         })
@@ -113,21 +159,50 @@ export function GlobalHotSection({
                   </div>
                 </div>
 
-                {/* Compact Top 3 Comments */}
+                {/* Collapsible Top 3 Comments on homepage; expanded on dedicated tab */}
                 {comments.length > 0 && (
-                  <ul className="mt-2.5 ml-7 space-y-1.5 border-l-2 border-slate-200 pl-3 dark:border-slate-800">
-                    {comments.map((comment, cIdx) => (
-                      <li
-                        key={comment.id}
-                        className="text-xs leading-relaxed text-slate-600 dark:text-slate-400"
+                  <div className="mt-2.5 ml-7">
+                    {compact && (
+                      <button
+                        type="button"
+                        onClick={() => toggleComments(post.id)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 transition-colors hover:text-[#c8102e] dark:text-slate-400 dark:hover:text-red-400"
                       >
-                        <span className="mr-1.5 font-semibold text-slate-800 dark:text-slate-200">
-                          热评{cIdx + 1}（@{comment.author}）：
-                        </span>
-                        <span>{comment.text}</span>
-                      </li>
-                    ))}
-                  </ul>
+                        {isCommentsOpen ? (
+                          <>
+                            收起前 {comments.length} 条神评
+                            <ChevronUp className="h-3.5 w-3.5" />
+                          </>
+                        ) : (
+                          <>
+                            查看前 {comments.length} 条神评
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          </>
+                        )}
+                      </button>
+                    )}
+
+                    {isCommentsOpen && (
+                      <ul className="mt-2 space-y-1.5 border-l-2 border-slate-200 pl-3 dark:border-slate-800">
+                        {comments.map((comment, cIdx) => (
+                          <li
+                            key={comment.id}
+                            className="text-xs leading-relaxed text-slate-600 dark:text-slate-400"
+                          >
+                            <span className="mr-1.5 font-semibold text-slate-800 dark:text-slate-200">
+                              神评{cIdx + 1}（@{comment.author}
+                              {comment.score ? ` · ${formatPoints(comment.score)}赞` : ""}）：
+                            </span>
+                            <span>
+                              {showOriginal && comment.originalText
+                                ? comment.originalText
+                                : comment.text}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 )}
               </li>
             );

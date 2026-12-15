@@ -140,68 +140,58 @@ export async function fetchTechAiNews(todayIso: string): Promise<{
   };
 }
 
-// 1b. 全球热帖（Hacker News 热度排名前三帖子 + 前三条热门评论，翻译成中文）
-interface FirebaseHnItem {
-  id: number;
-  by?: string;
-  text?: string;
-  deleted?: boolean;
-  dead?: boolean;
-  kids?: number[];
+// 1b. 全球热帖（Reddit OAuth 前三热帖 + 前三条高赞神评，中文译编）
+const REDDIT_USER_AGENT = "web:daily-news-pulse:v1.0 (by /u/daily_news_pulse)";
+
+interface RedditPostData {
+  id: string;
+  title?: string;
+  selftext?: string;
+  subreddit_name_prefixed?: string;
+  score?: number;
+  num_comments?: number;
+  author?: string;
+  url?: string;
+  permalink?: string;
+  over_18?: boolean;
+  stickied?: boolean;
 }
 
-async function fetchTop3HnCommentsForStory(
-  storyId: string
-): Promise<Array<{ id: string; author: string; text: string; replyCount: number }>> {
-  // Primary: Official HN Firebase API (returns exact HN top-ranked `kids` order, tiny JSON)
-  try {
-    const storyRes = await fetchWithTimeout(
-      `https://hacker-news.firebaseio.com/v0/item/${encodeURIComponent(storyId)}.json`,
-      1800
-    );
-    if (storyRes.ok) {
-      const storyJson = (await storyRes.json()) as FirebaseHnItem | null;
-      const kidIds = Array.isArray(storyJson?.kids)
-        ? storyJson.kids.slice(0, 5)
-        : [];
-      if (kidIds.length > 0) {
-        const kidItems = await Promise.all(
-          kidIds.map((kid) =>
-            fetchWithTimeout(
-              `https://hacker-news.firebaseio.com/v0/item/${kid}.json`,
-              1600
-            )
-              .then((r) => (r.ok ? (r.json() as Promise<FirebaseHnItem>) : null))
-              .catch(() => null)
-          )
-        );
-        const valid = kidItems
-          .filter(
-            (c): c is FirebaseHnItem =>
-              Boolean(c) &&
-              !c?.deleted &&
-              !c?.dead &&
-              typeof c?.text === "string" &&
-              stripHtml(String(c.text)).length >= 8
-          )
-          .slice(0, 3)
-          .map((c) => {
-            const clean = stripHtml(String(c.text));
-            return {
-              id: `hn-c-${c.id}`,
-              author: String(c.by || "匿名用户"),
-              text: clean.length > 200 ? `${clean.slice(0, 200)}...` : clean,
-              replyCount: Array.isArray(c.kids) ? c.kids.length : 0,
-            };
-          });
-        if (valid.length > 0) return valid;
-      }
-    }
-  } catch {
-    // fall through
-  }
+interface RedditCommentData {
+  id?: string;
+  author?: string;
+  body?: string;
+  score?: number;
+  stickied?: boolean;
+  replies?: { data?: { children?: Array<{ kind?: string }> } } | "";
+}
 
-  return [];
+async function getRedditOAuthToken(
+  clientId: string,
+  clientSecret: string
+): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2400);
+  try {
+    const basic = Buffer.from(`${clientId}:${clientSecret}`).toString("base64");
+    const res = await fetch("https://www.reddit.com/api/v1/access_token", {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        Authorization: `Basic ${basic}`,
+        "Content-Type": "application/x-www-form-urlencoded",
+        "User-Agent": REDDIT_USER_AGENT,
+      },
+      body: "grant_type=client_credentials",
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { access_token?: string };
+    return json?.access_token ?? null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function fetchGlobalHotTop3(): Promise<{
@@ -209,81 +199,170 @@ export async function fetchGlobalHotTop3(): Promise<{
   sourceStatus: SourceStatus;
   fetchedFrom: string;
 }> {
+  const clientId = process.env.REDDIT_CLIENT_ID?.trim();
+  const clientSecret = process.env.REDDIT_CLIENT_SECRET?.trim();
+
+  if (!clientId || !clientSecret) {
+    return {
+      items: getFallbackGlobalHotTop3(),
+      sourceStatus: "fallback",
+      fetchedFrom: "Reddit 示范热帖（配置免费 Key 后自动实时同步）",
+    };
+  }
+
   try {
-    const frontRes = await fetchWithTimeout(
-      "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=10",
-      2200
-    );
-    if (!frontRes.ok) throw new Error("HN front_page failed");
-    const frontJson = (await frontRes.json()) as {
-      hits?: Array<{
-        objectID: string;
-        title?: string;
-        url?: string;
-        author?: string;
-        points?: number;
-        num_comments?: number;
-      }>;
+    const token = await getRedditOAuthToken(clientId, clientSecret);
+    if (!token) throw new Error("Reddit OAuth token failed");
+
+    const oauthHeaders = {
+      Authorization: `Bearer ${token}`,
+      "User-Agent": REDDIT_USER_AGENT,
+      Accept: "application/json",
     };
 
-    const hits = (frontJson.hits ?? [])
-      .filter((h) => h?.title && h?.objectID)
-      .sort((a, b) => (b.points ?? 0) - (a.points ?? 0))
+    const popRes = await fetchWithTimeout(
+      "https://oauth.reddit.com/r/popular/top?t=day&limit=15&raw_json=1",
+      2500,
+      oauthHeaders
+    );
+    if (!popRes.ok) throw new Error(`Reddit popular ${popRes.status}`);
+
+    const popJson = (await popRes.json()) as {
+      data?: { children?: Array<{ data?: RedditPostData }> };
+    };
+
+    const topPosts = (popJson.data?.children ?? [])
+      .map((c) => c.data)
+      .filter(
+        (p): p is RedditPostData =>
+          Boolean(p?.id && p?.title && p?.permalink) &&
+          !p?.over_18 &&
+          !p?.stickied
+      )
+      .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
       .slice(0, 3);
 
-    if (hits.length === 0) throw new Error("No HN hits");
+    if (topPosts.length === 0) throw new Error("No Reddit posts");
 
-    // Fetch top 3 comments for each of the 3 hottest posts in parallel
-    const commentsPerPost = await Promise.all(
-      hits.map((h) => fetchTop3HnCommentsForStory(String(h.objectID)))
+    // Fetch Top 3 comments per post in parallel
+    const commentBatches = await Promise.all(
+      topPosts.map(async (p) => {
+        try {
+          const cRes = await fetchWithTimeout(
+            `https://oauth.reddit.com${p.permalink}.json?sort=top&limit=12&raw_json=1`,
+            2400,
+            oauthHeaders
+          );
+          if (!cRes.ok) return [];
+          const cJson = (await cRes.json()) as Array<{
+            data?: { children?: Array<{ kind?: string; data?: RedditCommentData }> };
+          }>;
+          const rawComments = cJson?.[1]?.data?.children ?? [];
+          return rawComments
+            .filter((node) => node.kind === "t1" && node.data)
+            .map((node) => node.data!)
+            .filter((c) => {
+              const body = stripHtml(String(c.body ?? ""));
+              return (
+                !c.stickied &&
+                c.author !== "AutoModerator" &&
+                body !== "[deleted]" &&
+                body !== "[removed]" &&
+                body.length >= 12
+              );
+            })
+            .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
+            .slice(0, 3)
+            .map((c) => {
+              const clean = stripHtml(String(c.body ?? ""));
+              return {
+                id: `rd-c-${c.id ?? Math.random().toString(36).slice(2)}`,
+                author: String(c.author || "redditor"),
+                score: c.score ?? 0,
+                text: clean.length > 220 ? `${clean.slice(0, 220)}...` : clean,
+                replyCount:
+                  typeof c.replies === "object" && c.replies?.data?.children
+                    ? c.replies.data.children.length
+                    : 0,
+              };
+            });
+        } catch {
+          return [];
+        }
+      })
     );
 
-    // Single fast translation attempt across all posts+comments; client hydrates any remainder
+    // Prepare batch translation: title + plain context + 3 comments
     const allStrings: string[] = [];
-    const indexMap: Array<{ postIdx: number; commentIdx: number }> = [];
-    hits.forEach((hit, postIdx) => {
-      allStrings.push(String(hit.title));
-      indexMap.push({ postIdx, commentIdx: -1 });
-      (commentsPerPost[postIdx] ?? []).forEach((c, commentIdx) => {
+    const slotMap: Array<{
+      postIdx: number;
+      kind: "title" | "body" | "comment";
+      cIdx: number;
+    }> = [];
+
+    topPosts.forEach((p, postIdx) => {
+      allStrings.push(String(p.title));
+      slotMap.push({ postIdx, kind: "title", cIdx: -1 });
+
+      const bodyClean = stripHtml(String(p.selftext ?? "")).slice(0, 140);
+      if (bodyClean.length >= 12) {
+        allStrings.push(bodyClean);
+        slotMap.push({ postIdx, kind: "body", cIdx: -1 });
+      }
+
+      (commentBatches[postIdx] ?? []).forEach((c, cIdx) => {
         allStrings.push(c.text);
-        indexMap.push({ postIdx, commentIdx });
+        slotMap.push({ postIdx, kind: "comment", cIdx });
       });
     });
 
     const translatedAll = await translateBatchToChinese(allStrings);
 
-    const posts: GlobalHotPostItem[] = hits.map((hit, idx) => {
-      const rawComments = commentsPerPost[idx] ?? [];
-      const titleSlot = indexMap.findIndex(
-        (m) => m.postIdx === idx && m.commentIdx === -1
+    const posts: GlobalHotPostItem[] = topPosts.map((p, idx) => {
+      const titleIdx = slotMap.findIndex(
+        (s) => s.postIdx === idx && s.kind === "title"
       );
-      const originalTitle = String(hit.title);
-      const cnTitle = (titleSlot >= 0 ? translatedAll[titleSlot] : "") || originalTitle;
+      const bodyIdx = slotMap.findIndex(
+        (s) => s.postIdx === idx && s.kind === "body"
+      );
+      const originalTitle = String(p.title);
+      const cnTitle = (titleIdx >= 0 ? translatedAll[titleIdx] : "") || originalTitle;
+      const subreddit = p.subreddit_name_prefixed || "r/popular";
+      const cnBody = bodyIdx >= 0 ? translatedAll[bodyIdx] : "";
+      const plainSummary = cnBody
+        ? `来自 ${subreddit}：${cnBody}`
+        : `来自 ${subreddit} 的当日高赞热帖（${(p.score ?? 0).toLocaleString()} 赞 · ${p.num_comments ?? 0} 条讨论）。`;
 
-      const topComments: GlobalHotComment[] = rawComments.map((c, cIdx) => {
-        const cSlot = indexMap.findIndex(
-          (m) => m.postIdx === idx && m.commentIdx === cIdx
-        );
-        return {
-          id: c.id,
-          author: c.author,
-          text: (cSlot >= 0 ? translatedAll[cSlot] : "") || c.text,
-          replyCount: c.replyCount,
-        };
-      });
+      const topComments: GlobalHotComment[] = (commentBatches[idx] ?? []).map(
+        (c, cIdx) => {
+          const cSlot = slotMap.findIndex(
+            (s) => s.postIdx === idx && s.kind === "comment" && s.cIdx === cIdx
+          );
+          return {
+            id: c.id,
+            author: c.author,
+            score: c.score,
+            text: (cSlot >= 0 ? translatedAll[cSlot] : "") || c.text,
+            originalText: c.text,
+            replyCount: c.replyCount,
+          };
+        }
+      );
 
-      const discussionUrl = `https://news.ycombinator.com/item?id=${encodeURIComponent(hit.objectID)}`;
+      const discussionUrl = `https://www.reddit.com${p.permalink}`;
 
       return {
-        id: `gh-hn-${hit.objectID}`,
+        id: `gh-rd-${p.id}`,
         rank: idx + 1,
         title: cnTitle,
         originalTitle,
-        platform: "Hacker News" as const,
-        points: hit.points ?? 0,
-        commentCount: hit.num_comments ?? 0,
-        author: String(hit.author || "anon"),
-        url: hit.url || discussionUrl,
+        plainSummary,
+        subreddit,
+        platform: "Reddit" as const,
+        points: p.score ?? 0,
+        commentCount: p.num_comments ?? 0,
+        author: String(p.author || "redditor"),
+        url: p.url || discussionUrl,
         discussionUrl,
         topComments,
         isLive: true,
@@ -293,13 +372,13 @@ export async function fetchGlobalHotTop3(): Promise<{
     return {
       items: posts,
       sourceStatus: "live",
-      fetchedFrom: "Hacker News 今日前三热帖 + 前三热评",
+      fetchedFrom: "Reddit 全站今日前三热帖 + 前三神评（OAuth 实时）",
     };
   } catch {
     return {
       items: getFallbackGlobalHotTop3(),
       sourceStatus: "fallback",
-      fetchedFrom: "全球极客热帖精选源",
+      fetchedFrom: "Reddit 示范热帖（接口异常自动兜底）",
     };
   }
 }

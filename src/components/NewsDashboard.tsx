@@ -142,6 +142,10 @@ export function NewsDashboard({
       if (!hasCn(post.title) && !translatedGlobal[post.id]) {
         needed.push({ key: post.id, text: post.title });
       }
+      const cleanSummaryBody = post.plainSummary.replace(/^来自\s+\S+：?/, "");
+      if (cleanSummaryBody && !hasCn(cleanSummaryBody) && !translatedGlobal[`${post.id}:sum`]) {
+        needed.push({ key: `${post.id}:sum`, text: cleanSummaryBody });
+      }
       for (const c of post.topComments) {
         if (!hasCn(c.text) && !translatedGlobal[c.id]) {
           needed.push({ key: c.id, text: c.text });
@@ -430,6 +434,9 @@ export function NewsDashboard({
     const hydrated = feed.categories.global.items.map((post) => ({
       ...post,
       title: translatedGlobal[post.id] ?? post.title,
+      plainSummary: translatedGlobal[`${post.id}:sum`]
+        ? `来自 ${post.subreddit || post.platform}：${translatedGlobal[`${post.id}:sum`]}`
+        : post.plainSummary,
       topComments: post.topComments.map((c) => ({
         ...c,
         text: translatedGlobal[c.id] ?? c.text,
@@ -437,7 +444,7 @@ export function NewsDashboard({
     }));
     if (!q) return hydrated;
     return hydrated.filter((i) =>
-      `${i.title} ${i.originalTitle} ${i.topComments.map((c) => c.text).join(" ")}`
+      `${i.title} ${i.originalTitle} ${i.plainSummary} ${i.topComments.map((c) => c.text).join(" ")}`
         .toLowerCase()
         .includes(q)
     );

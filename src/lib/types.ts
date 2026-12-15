@@ -45,6 +45,8 @@ export interface GlobalHotComment {
   id: string;
   author: string;
   text: string;
+  originalText?: string;
+  score?: number;
   replyCount: number;
 }
 
@@ -53,7 +55,9 @@ export interface GlobalHotPostItem {
   rank: number;
   title: string;
   originalTitle: string;
-  platform: "Hacker News" | "Reddit";
+  plainSummary: string;
+  subreddit?: string;
+  platform: "Reddit" | "Hacker News";
   points: number;
   commentCount: number;
   author: string;

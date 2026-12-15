@@ -18,9 +18,9 @@ export const CATEGORY_LIST: CategoryMeta[] = [
   {
     id: "global",
     name: "全球热帖",
-    shortName: "全球热帖 Top 3",
-    subtitle: "海外极客社区（Hacker News）今日最火前三帖及前三热评（已译中文）",
-    ruleBadge: "前三热帖 + 前三热评",
+    shortName: "Reddit 热帖 Top 3",
+    subtitle: "Reddit 全站今日热度前三帖与高赞前三神评，附一句话背景及中文译编",
+    ruleBadge: "Reddit 前三帖 + 前三神评",
   },
   {
     id: "economy",

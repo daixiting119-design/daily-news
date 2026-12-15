@@ -9,6 +9,24 @@ export function hasChinese(text: string): boolean {
   return cnMatches.length >= 4;
 }
 
+function applyGlossaryBeforeTranslate(text: string): string {
+  return text
+    .replace(/\bAsahi Linux\b/gi, "Asahi Linux")
+    .replace(/\bTIL\b/g, "今天才知道")
+    .replace(/\bELI5\b/g, "通俗解释")
+    .replace(/\bAITA\b/g, "这事算我错吗")
+    .replace(/\bCMV\b/g, "欢迎反驳我")
+    .replace(/\bIMO\b/gi, "在我看来")
+    .replace(/\bTBH\b/gi, "说实话")
+    .replace(/\bOP\b/g, "楼主");
+}
+
+function postProcessTranslation(text: string): string {
+  return text
+    .replace(/朝日 Linux/g, "Asahi Linux")
+    .replace(/拉斯特/g, "Rust");
+}
+
 async function callGoogleTranslate(text: string): Promise<string | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 1800);
@@ -62,17 +80,17 @@ async function callMyMemoryTranslate(text: string): Promise<string | null> {
 }
 
 export async function translateToChinese(text: string): Promise<string> {
-  const cleaned = text.trim();
+  const cleaned = applyGlossaryBeforeTranslate(text.trim());
   if (!cleaned) return cleaned;
   if (hasChinese(cleaned)) return cleaned;
 
   const googleRes = await callGoogleTranslate(cleaned);
-  if (googleRes && hasChinese(googleRes)) return googleRes;
+  if (googleRes && hasChinese(googleRes)) return postProcessTranslation(googleRes);
 
   const myMemoryRes = await callMyMemoryTranslate(cleaned);
-  if (myMemoryRes && hasChinese(myMemoryRes)) return myMemoryRes;
+  if (myMemoryRes && hasChinese(myMemoryRes)) return postProcessTranslation(myMemoryRes);
 
-  return googleRes || cleaned;
+  return googleRes ? postProcessTranslation(googleRes) : text.trim();
 }
 
 const SEP = "\n[[[SEP]]]\n";
@@ -85,13 +103,17 @@ export async function translateBatchToChinese(
     return texts;
   }
 
-  const joined = texts.map((t) => t.replace(/\r?\n/g, " ").trim()).join(SEP);
+  const joined = texts
+    .map((t) => applyGlossaryBeforeTranslate(t.replace(/\r?\n/g, " ").trim()))
+    .join(SEP);
   if (joined.length <= 1350) {
     const batchRes = await callGoogleTranslate(joined);
     if (batchRes) {
       const parts = batchRes.split(/\s*\[\[\[SEP\]\]\]\s*/);
       if (parts.length === texts.length && parts.some((p) => hasChinese(p))) {
-        return parts.map((p, idx) => p.trim() || texts[idx]);
+        return parts.map((p, idx) =>
+          p.trim() ? postProcessTranslation(p.trim()) : texts[idx]
+        );
       }
     }
   }
