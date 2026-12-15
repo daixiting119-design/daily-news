@@ -153,7 +153,13 @@ async function callGoogleClients5Translate(text: string): Promise<string | null>
   const timer = setTimeout(() => controller.abort(), 2400);
   try {
     const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=zh-CN&q=${encodeURIComponent(text.slice(0, 1200))}`;
-    const res = await fetch(url, { signal: controller.signal });
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+      },
+    });
     if (!res.ok) return null;
     const data = await res.json();
     if (Array.isArray(data) && Array.isArray(data[0]) && typeof data[0][0] === "string") {
@@ -168,6 +174,233 @@ async function callGoogleClients5Translate(text: string): Promise<string | null>
   } finally {
     clearTimeout(timer);
   }
+}
+
+interface BingAuthState {
+  ig: string;
+  key: string;
+  token: string;
+  cookie: string;
+  expiresAt: number;
+}
+
+let cachedBingAuth: BingAuthState | null = null;
+
+async function getBingAuth(forceRefresh = false): Promise<BingAuthState | null> {
+  if (!forceRefresh && cachedBingAuth && Date.now() < cachedBingAuth.expiresAt) {
+    return cachedBingAuth;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const res = await fetch("https://www.bing.com/translator", {
+      signal: controller.signal,
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
+        "Accept-Language": "en-US,en;q=0.9",
+      },
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+    const ig = html.match(/IG:"([^"]+)"/)?.[1];
+    const pm = html.match(/params_AbusePreventionHelper\s*=\s*\[(\d+),"([^"]+)",(\d+)\]/);
+    if (!ig || !pm) return null;
+    const hdrs = res.headers as Headers & { getSetCookie?: () => string[] };
+    const cookieList = hdrs.getSetCookie ? hdrs.getSetCookie() : [];
+    const cookie = cookieList.map((c) => c.split(";")[0]).filter(Boolean).join("; ");
+    cachedBingAuth = {
+      ig,
+      key: pm[1],
+      token: pm[2],
+      cookie,
+      expiresAt: Date.now() + 8 * 60 * 1000,
+    };
+    return cachedBingAuth;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function translateChunkViaBing(
+  chunk: string[],
+  auth: BingAuthState
+): Promise<string[] | null> {
+  if (chunk.length === 0) return [];
+  const cleanChunk = chunk.map((t) =>
+    applyGlossaryBeforeTranslate(t.replace(/\r?\n/g, " ").replace(/@@@/g, " ").trim())
+  );
+  const sep = "\n@@@\n";
+  const joined = cleanChunk.join(sep);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3200);
+  try {
+    const body = new URLSearchParams({
+      fromLang: "en",
+      to: "zh-Hans",
+      text: joined,
+      token: auth.token,
+      key: auth.key,
+    }).toString();
+    const res = await fetch(
+      `https://www.bing.com/ttranslatev3?isVertical=1&&IG=${encodeURIComponent(auth.ig)}&IID=translator.5023.1`,
+      {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
+          Referer: "https://www.bing.com/translator",
+          ...(auth.cookie ? { Cookie: auth.cookie } : {}),
+        },
+        body,
+      }
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as Array<{
+      translations?: Array<{ text?: string }>;
+    }>;
+    const translated = data?.[0]?.translations?.[0]?.text;
+    if (!translated) return null;
+    if (chunk.length === 1) {
+      return hasChinese(translated) ? [postProcessTranslation(translated)] : null;
+    }
+    const parts = translated.split(/\s*@@@\s*/);
+    if (parts.length !== chunk.length || !parts.some((p) => hasChinese(p))) {
+      return null;
+    }
+    return parts.map((p, idx) =>
+      p.trim() ? postProcessTranslation(p.trim()) : chunk[idx]
+    );
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function translateBatchViaBing(texts: string[]): Promise<string[] | null> {
+  const auth = await getBingAuth();
+  if (!auth) return null;
+
+  // Chunk into <= 820 char batches so Bing API accepts each chunk in 1 POST
+  const chunks: Array<{ start: number; items: string[] }> = [];
+  let curItems: string[] = [];
+  let curLen = 0;
+  let curStart = 0;
+
+  texts.forEach((t, idx) => {
+    const cleanLen = Math.min(t.length, 400) + 6;
+    if (curItems.length > 0 && (curLen + cleanLen > 820 || curItems.length >= 10)) {
+      chunks.push({ start: curStart, items: curItems });
+      curItems = [];
+      curLen = 0;
+      curStart = idx;
+    }
+    curItems.push(t.slice(0, 400));
+    curLen += cleanLen;
+  });
+  if (curItems.length > 0) {
+    chunks.push({ start: curStart, items: curItems });
+  }
+
+  const out = [...texts];
+  let anySucceeded = false;
+
+  const results = await Promise.all(
+    chunks.map((c) => translateChunkViaBing(c.items, auth))
+  );
+
+  results.forEach((res, cIdx) => {
+    if (!res) return;
+    const start = chunks[cIdx].start;
+    res.forEach((val, offset) => {
+      if (hasChinese(val)) {
+        out[start + offset] = val;
+        anySucceeded = true;
+      }
+    });
+  });
+
+  if (!anySucceeded) {
+    cachedBingAuth = null;
+    return null;
+  }
+  return out;
+}
+
+async function translateBatchViaClients5Post(texts: string[]): Promise<string[] | null> {
+  const chunks: Array<{ start: number; items: string[] }> = [];
+  let cur: string[] = [];
+  let curLen = 0;
+  let start = 0;
+
+  texts.forEach((t, idx) => {
+    const s = applyGlossaryBeforeTranslate(t.replace(/\r?\n/g, " ").trim()).slice(0, 400);
+    if (cur.length > 0 && (cur.length >= 10 || curLen + s.length > 1400)) {
+      chunks.push({ start, items: cur });
+      cur = [];
+      curLen = 0;
+      start = idx;
+    }
+    cur.push(s);
+    curLen += s.length;
+  });
+  if (cur.length > 0) chunks.push({ start, items: cur });
+
+  const out = [...texts];
+  let anySucceeded = false;
+
+  await Promise.all(
+    chunks.map(async (c) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2800);
+      try {
+        const params = new URLSearchParams();
+        params.append("sl", "auto");
+        params.append("tl", "zh-CN");
+        for (const item of c.items) {
+          params.append("q", item || ".");
+        }
+        const res = await fetch("https://clients5.google.com/translate_a/t?client=dict-chrome-ex", {
+          method: "POST",
+          signal: controller.signal,
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+            "User-Agent":
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+          },
+          body: params.toString(),
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as unknown[];
+        if (!Array.isArray(data)) return;
+        c.items.forEach((_, offset) => {
+          const entry = data[offset];
+          const text = Array.isArray(entry)
+            ? typeof entry[0] === "string"
+              ? entry[0]
+              : ""
+            : typeof entry === "string"
+              ? entry
+              : "";
+          if (text && hasChinese(text)) {
+            out[c.start + offset] = postProcessTranslation(text);
+            anySucceeded = true;
+          }
+        });
+      } catch {
+        // ignore
+      } finally {
+        clearTimeout(timer);
+      }
+    })
+  );
+
+  return anySucceeded ? out : null;
 }
 
 async function callMyMemoryTranslate(text: string): Promise<string | null> {
@@ -201,6 +434,9 @@ export async function translateToChinese(text: string): Promise<string> {
   const aiRes = await translateBatchViaWorkersAi([cleaned]);
   if (aiRes?.[0] && hasChinese(aiRes[0])) return aiRes[0];
 
+  const bingRes = await translateBatchViaBing([cleaned]);
+  if (bingRes?.[0] && hasChinese(bingRes[0])) return bingRes[0];
+
   const [c5Res, googleRes] = await Promise.all([
     callGoogleClients5Translate(cleaned),
     callGoogleTranslate(cleaned),
@@ -230,7 +466,19 @@ export async function translateBatchToChinese(
     return aiRes;
   }
 
-  // 2) Secondary: Google Translate batch
+  // 2) Secondary: Bing LLM-backed batch translation (1-3 requests, works cleanly on Workers)
+  const bingRes = await translateBatchViaBing(texts);
+  if (bingRes && bingRes.some((t) => hasChinese(t))) {
+    return bingRes;
+  }
+
+  // 3) Tertiary: Google clients5 multi-q POST batch (1-2 requests)
+  const c5BatchRes = await translateBatchViaClients5Post(texts);
+  if (c5BatchRes && c5BatchRes.some((t) => hasChinese(t))) {
+    return c5BatchRes;
+  }
+
+  // 4) Quaternary: Google gtx batch + capped MyMemory fallback
   const joined = texts
     .map((t) => applyGlossaryBeforeTranslate(t.replace(/\r?\n/g, " ").trim()))
     .join(SEP);
@@ -246,13 +494,12 @@ export async function translateBatchToChinese(
     }
   }
 
-  // 3) Tertiary: Parallel per-item translation via clients5.google.com + MyMemory
+  const capped = texts.slice(0, 8);
+  const tail = texts.slice(8);
   const perItemResults = await Promise.all(
-    texts.map(async (orig) => {
+    capped.map(async (orig) => {
       const trimmed = applyGlossaryBeforeTranslate(orig.replace(/\r?\n/g, " ").trim());
       if (!trimmed || hasChinese(trimmed)) return orig;
-      const c5 = await callGoogleClients5Translate(trimmed);
-      if (c5 && hasChinese(c5)) return postProcessTranslation(c5);
       const gtx = await callGoogleTranslate(trimmed);
       if (gtx && hasChinese(gtx)) return postProcessTranslation(gtx);
       const mm = await callMyMemoryTranslate(trimmed);
@@ -261,5 +508,5 @@ export async function translateBatchToChinese(
     })
   );
 
-  return perItemResults;
+  return [...perItemResults, ...tail];
 }

@@ -113,14 +113,18 @@ function extractYoutubeVideosFromHtml(html: string, limit = 8): YtParsedVideo[] 
           (vr.lengthText as { simpleText?: string })?.simpleText || "";
         const publishedTime =
           (vr.publishedTimeText as { simpleText?: string })?.simpleText || "";
-        const snippetRuns = (
-          vr.detailedMetadataSnippets as
-            | Array<{ snippetText?: { runs?: Array<{ text?: string }> } }>
-            | undefined
-        )?.[0]?.snippetText?.runs;
+        const snippetRuns =
+          (
+            vr.detailedMetadataSnippets as
+              | Array<{ snippetText?: { runs?: Array<{ text?: string }> } }>
+              | undefined
+          )?.[0]?.snippetText?.runs ??
+          (vr.descriptionSnippet as { runs?: Array<{ text?: string }> } | undefined)?.runs;
         const descriptionSnippet = (snippetRuns ?? [])
           .map((r) => r.text ?? "")
           .join("")
+          .replace(/https?:\/\/\S+/g, "")
+          .replace(/#\S+/g, "")
           .replace(/\s+/g, " ")
           .trim();
 
@@ -355,7 +359,7 @@ export async function fetchGlobalTrendingVideos(): Promise<{
           slots.push({ idx, kind: "news" });
         }
         if (c.descriptionSnippet) {
-          batchTexts.push(c.descriptionSnippet.slice(0, 140));
+          batchTexts.push(c.descriptionSnippet.slice(0, 180));
           slots.push({ idx, kind: "snippet" });
         }
         if (c.trendKeyword && c.trendKeyword !== c.channel) {
@@ -375,9 +379,25 @@ export async function fetchGlobalTrendingVideos(): Promise<{
       });
     }
 
-    const trimHighlight = (text: string, maxLen = 70) => {
+    const trimHighlight = (text: string, maxLen = 78) => {
       const clean = text.replace(/\s+/g, " ").trim();
-      return clean.length > maxLen ? `${clean.slice(0, maxLen)}…` : clean;
+      if (clean.length <= maxLen) return clean;
+      const cut = clean.slice(0, maxLen);
+      const punc = Math.max(cut.lastIndexOf("。"), cut.lastIndexOf("；"), cut.lastIndexOf("，"));
+      if (punc >= Math.floor(maxLen * 0.55)) {
+        return cut.slice(0, punc + 1);
+      }
+      return `${cut}…`;
+    };
+
+    const hasTopicOverlap = (c: RawCandidate): boolean => {
+      const words = c.trendKeyword
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 4 && !["with", "from", "that", "this", "news", "video", "details", "report"].includes(w));
+      if (words.length === 0) return false;
+      const target = `${c.originalTitle} ${c.descriptionSnippet ?? ""}`.toLowerCase();
+      return words.some((w) => target.includes(w));
     };
 
     const items: GlobalVideoItem[] = candidates.map((c, idx) => {
@@ -400,14 +420,15 @@ export async function fetchGlobalTrendingVideos(): Promise<{
         const cnNews = translatedNewsMap.get(idx);
         const cnSnippet = translatedSnippetMap.get(idx);
         const cnKw = translatedKwMap.get(idx) || c.trendKeyword;
-        if (cnNews && cnSnippet && !cnNews.startsWith(cnSnippet.slice(0, 12))) {
-          highlightSummary = `看点摘要：${trimHighlight(cnNews, 42)}；视频主要介绍${trimHighlight(cnSnippet, 44)}`;
-        } else if (cnNews) {
-          highlightSummary = `看点摘要：${trimHighlight(cnNews, 62)}（热搜词「${cnKw}」引发高关注）。`;
+        const topicAligned = hasTopicOverlap(c);
+        if (cnSnippet && topicAligned && cnNews && !cnNews.startsWith(cnSnippet.slice(0, 12))) {
+          highlightSummary = `看点摘要：${trimHighlight(cnSnippet, 54)}（关联热搜「${cnKw}」）。`;
         } else if (cnSnippet) {
-          highlightSummary = `看点摘要：${trimHighlight(cnSnippet, 72)}`;
+          highlightSummary = `看点摘要：${trimHighlight(cnSnippet, 82)}`;
+        } else if (topicAligned && cnNews) {
+          highlightSummary = `看点摘要：${trimHighlight(cnNews, 68)}（热搜焦点「${cnKw}」）。`;
         } else {
-          highlightSummary = `看点摘要：视频主要聚焦「${trimHighlight(cnTitle, 44)}」，由 ${c.channel} 发布（${c.viewCount}）。`;
+          highlightSummary = `看点摘要：本期视频聚焦「${trimHighlight(cnTitle, 48)}」，由 ${c.channel} 发布（${c.viewCount}）。`;
         }
       }
 

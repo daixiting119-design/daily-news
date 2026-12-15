@@ -438,8 +438,9 @@ export function NewsDashboard({
       if (v.title && !hasCn(v.title) && !translatedGlobal[v.id]) {
         needed.push({ key: v.id, text: v.title });
       }
-      if (v.highlightSummary && !hasCn(v.highlightSummary) && !translatedGlobal[`${v.id}:sum`]) {
-        needed.push({ key: `${v.id}:sum`, text: v.highlightSummary });
+      const cleanVideoSum = (v.highlightSummary || "").replace(/^看点摘要[:：]?\s*/, "");
+      if (cleanVideoSum && !hasCn(cleanVideoSum) && !translatedGlobal[`${v.id}:sum`]) {
+        needed.push({ key: `${v.id}:sum`, text: cleanVideoSum });
       }
     }
     if (needed.length === 0) return;
