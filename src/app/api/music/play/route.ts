@@ -19,7 +19,7 @@ async function resolveNeteaseFullAudio(neteaseId: string): Promise<{
   durationSec: number;
 } | null> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3000);
+  const timer = setTimeout(() => controller.abort(), 2200);
   try {
     const res = await fetch(
       `https://music.163.com/api/song/enhance/player/url?ids=[${encodeURIComponent(neteaseId)}]&br=320000`,
@@ -41,7 +41,6 @@ async function resolveNeteaseFullAudio(neteaseId: string): Promise<{
       }>;
     };
     const track = json?.data?.[0];
-    // Reject VIP 30s trials (`freeTrialInfo` present) so we only serve genuine full songs
     if (track?.url && !track.freeTrialInfo) {
       return {
         url: track.url.replace(/^http:\/\//, "https://"),
@@ -76,7 +75,6 @@ async function resolveYoutubeVideoId(query: string): Promise<string | null> {
     const html = await res.text();
     const match = html.match(/var ytInitialData = (\{.+?\});<\/script>/);
     if (!match) {
-      // Fallback regex if ytInitialData formatting differs
       const idMatch = html.match(/"videoId":"([a-zA-Z0-9_-]{11})"/);
       return idMatch?.[1] ?? null;
     }
@@ -111,7 +109,6 @@ async function resolveYoutubeVideoId(query: string): Promise<string | null> {
       const v = entry?.videoRenderer;
       if (!v?.videoId) continue;
       const secs = parseLengthToSeconds(v.lengthText?.simpleText);
-      // Skip 1h+ playlists/compilations; pick individual tracks/MVs (< 12 min)
       if (secs !== null && secs > 720) continue;
       return v.videoId;
     }
@@ -143,6 +140,16 @@ export async function GET(request: NextRequest) {
         { headers: { "Cache-Control": "no-store" } }
       );
     }
+
+    // Fallback to NetEase official HTTPS embed player (executes in user's browser IP)
+    return NextResponse.json(
+      {
+        mode: "netease_embed",
+        neteaseId,
+        source: "网易云音乐 · 官方播放器",
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   }
 
   if (query) {
@@ -159,20 +166,15 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  // Last resort if user preferred YouTube or query failed: still try NetEase audio
   if (neteaseId) {
-    const neteaseAudio = await resolveNeteaseFullAudio(neteaseId);
-    if (neteaseAudio) {
-      return NextResponse.json(
-        {
-          mode: "audio",
-          url: neteaseAudio.url,
-          durationSec: neteaseAudio.durationSec,
-          source: "网易云音乐 · 完整版",
-        },
-        { headers: { "Cache-Control": "no-store" } }
-      );
-    }
+    return NextResponse.json(
+      {
+        mode: "netease_embed",
+        neteaseId,
+        source: "网易云音乐 · 官方播放器",
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   }
 
   return NextResponse.json(

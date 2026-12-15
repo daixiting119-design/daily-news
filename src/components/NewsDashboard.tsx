@@ -65,7 +65,8 @@ export function NewsDashboard({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [currentTrack, setCurrentTrack] = useState<MusicReleaseItem | null>(null);
   const [loadingMusicId, setLoadingMusicId] = useState<string | null>(null);
-  const [playerMode, setPlayerMode] = useState<"audio" | "youtube">("audio");
+  const [playerMode, setPlayerMode] = useState<"audio" | "netease_embed" | "youtube">("audio");
+  const [neteaseEmbedId, setNeteaseEmbedId] = useState<string | null>(null);
   const [youtubeVideoId, setYoutubeVideoId] = useState<string | null>(null);
   const [playerSourceLabel, setPlayerSourceLabel] = useState<string>("网易云音乐 · 完整版");
   const [isPlaying, setIsPlaying] = useState(false);
@@ -256,7 +257,8 @@ export function NewsDashboard({
     // Toggle play/pause if clicking same track in same mode
     if (
       currentTrack?.id === item.id &&
-      ((prefer === "netease" && playerMode === "audio") ||
+      ((prefer === "netease" &&
+        (playerMode === "audio" || playerMode === "netease_embed")) ||
         (prefer === "youtube" && playerMode === "youtube"))
     ) {
       if (playerMode === "audio" && audio) {
@@ -267,6 +269,8 @@ export function NewsDashboard({
           audio.play().catch(() => showToast("音频播放失败，可点击 YT 切换 YouTube 播放"));
           setIsPlaying(true);
         }
+      } else {
+        stopAudio();
       }
       return;
     }
@@ -290,8 +294,9 @@ export function NewsDashboard({
       }
 
       const data = (await res.json()) as {
-        mode: "audio" | "youtube";
+        mode: "audio" | "netease_embed" | "youtube";
         url?: string;
+        neteaseId?: string;
         videoId?: string;
         durationSec?: number;
         source?: string;
@@ -299,6 +304,7 @@ export function NewsDashboard({
 
       if (data.mode === "audio" && data.url && audio) {
         setYoutubeVideoId(null);
+        setNeteaseEmbedId(null);
         setPlayerMode("audio");
         setPlayerSourceLabel(data.source || "网易云音乐 · 完整版");
         setCurrentTrack(item);
@@ -316,11 +322,23 @@ export function NewsDashboard({
             setIsPlaying(false);
             showToast("音频加载受限，可点击 YT 按钮用 YouTube 播放完整版");
           });
+      } else if (data.mode === "netease_embed" && data.neteaseId) {
+        if (audio) {
+          audio.pause();
+          audio.currentTime = 0;
+        }
+        setYoutubeVideoId(null);
+        setNeteaseEmbedId(data.neteaseId);
+        setPlayerMode("netease_embed");
+        setPlayerSourceLabel(data.source || "网易云音乐 · 官方播放器");
+        setCurrentTrack(item);
+        setIsPlaying(true);
       } else if (data.mode === "youtube" && data.videoId) {
         if (audio) {
           audio.pause();
           audio.currentTime = 0;
         }
+        setNeteaseEmbedId(null);
         setPlayerMode("youtube");
         setYoutubeVideoId(data.videoId);
         setPlayerSourceLabel(data.source || "YouTube · 完整版");
@@ -343,6 +361,7 @@ export function NewsDashboard({
     }
     setIsPlaying(false);
     setYoutubeVideoId(null);
+    setNeteaseEmbedId(null);
     setCurrentTrack(null);
     setAudioProgress(0);
   };
@@ -995,6 +1014,38 @@ export function NewsDashboard({
             >
               <X className="h-4 w-4" />
             </button>
+          </div>
+        </div>
+      )}
+
+      {currentTrack && playerMode === "netease_embed" && neteaseEmbedId && (
+        <div className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 bg-white/95 px-4 py-2 shadow-lg backdrop-blur-md dark:border-slate-800 dark:bg-[#111622]/95">
+          <div className="mx-auto flex max-w-7xl flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="min-w-0 flex-1 overflow-hidden">
+              <iframe
+                title={`${currentTrack.artist} - ${currentTrack.title}`}
+                className="h-[86px] w-full border-0"
+                src={`https://music.163.com/outchain/player?type=2&id=${neteaseEmbedId}&auto=1&height=66`}
+              />
+            </div>
+
+            <div className="flex shrink-0 items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => handlePlayTrack(currentTrack, "youtube")}
+                className="border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:border-[#c8102e] hover:text-[#c8102e] dark:border-slate-700 dark:text-slate-300"
+              >
+                切到 YouTube 完整版
+              </button>
+              <button
+                type="button"
+                onClick={stopAudio}
+                className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                aria-label="关闭播放器"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
         </div>
       )}
