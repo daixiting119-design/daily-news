@@ -87,7 +87,7 @@ function stripTags(html: string): string {
 }
 
 const BOILERPLATE_RE =
-  /copyright|版权所有|备案号|京ICP|沪ICP|粤ICP|扫码关注|微信扫一扫|责任编辑[:：]?$|上一篇|下一篇|相关阅读|点击查看|返回首页|免责声明|未经授权|违法和不良信息举报|广告热线|联系销售团队|为何选择\s*OpenAI/i;
+  /copyright|版权所有|备案号|京ICP|沪ICP|粤ICP|扫码关注|微信扫一扫|责任编辑[:：]?$|上一篇|下一篇|相关阅读|点击查看|返回首页|免责声明|未经授权|违法和不良信息举报|广告热线|联系销售团队|为何选择\s*OpenAI|打开网易新闻|查看更多视频|打开APP阅读|下载客户端/i;
 
 function extractContainerBlock(html: string): string | null {
   const patterns = [
@@ -429,9 +429,97 @@ async function fetchNeteaseLyrics(neteaseId: string): Promise<string[]> {
   }
 }
 
+function inferNewsSourceFromUrl(rawUrl: string): string {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    if (host.includes("163.com")) return "网易新闻";
+    if (host.includes("qq.com")) return "腾讯新闻";
+    if (host.includes("sina.")) return "新浪新闻";
+    if (host.includes("chinanews.")) return "中新网";
+    if (host.includes("thepaper.cn")) return "澎湃新闻";
+    if (host.includes("xinhuanet.") || host.includes("news.cn")) return "新华网";
+    if (host.includes("people.com.cn")) return "人民网";
+    if (host.includes("sohu.com")) return "搜狐新闻";
+    if (host.includes("ifeng.com")) return "凤凰网";
+    if (host.includes("china.com")) return "中华网";
+    if (host.includes("ithome.com")) return "IT之家";
+    if (host.includes("qbitai.com")) return "量子位";
+    return host.replace(/^www\./, "");
+  } catch {
+    return "相关报道";
+  }
+}
+
+function hasTopicOverlap(query: string, candidateText: string): boolean {
+  const cleanQ = query.replace(/[^\p{L}\p{N}]/gu, "");
+  const cleanC = candidateText.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
+  if (cleanQ.length <= 2) return cleanC.includes(cleanQ.toLowerCase());
+
+  const bigrams: string[] = [];
+  for (let i = 0; i < cleanQ.length - 1; i++) {
+    bigrams.push(cleanQ.slice(i, i + 2).toLowerCase());
+  }
+  const hits = bigrams.filter((bg) => cleanC.includes(bg)).length;
+  return hits >= Math.max(2, Math.ceil(bigrams.length * 0.28));
+}
+
+async function fetchBingNewsCards(cleanQ: string): Promise<RelatedStory[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3800);
+  try {
+    const url = `https://www.bing.com/news/search?q=${encodeURIComponent(cleanQ)}&mkt=zh-CN`;
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept-Language": "zh-CN,zh;q=0.9",
+      },
+    });
+    if (!res.ok) return [];
+    const html = await res.text();
+    const stories: RelatedStory[] = [];
+    const seen = new Set<string>();
+
+    // Match Bing news card blocks (title link + snippet)
+    const cardRe =
+      /<a[^>]+(?:class="title"[^>]+href="([^"]+)"|href="([^"]+)"[^>]+class="title")[^>]*>([\s\S]*?)<\/a>[\s\S]{0,700}?<div[^>]+class="snippet"[^>]*>([\s\S]*?)<\/div>/gi;
+
+    for (const m of html.matchAll(cardRe)) {
+      const rawUrl = decodeHtmlEntities(m[1] || m[2] || "").trim();
+      if (!rawUrl.startsWith("http") || seen.has(rawUrl)) continue;
+      seen.add(rawUrl);
+      const cardTitle = stripTags(m[3] || "");
+      const snippet = stripTags(m[4] || "");
+      if (!cardTitle) continue;
+      if (!hasTopicOverlap(cleanQ, `${cardTitle} ${snippet}`)) continue;
+      stories.push({
+        title: cardTitle,
+        summary: snippet,
+        source: inferNewsSourceFromUrl(rawUrl),
+        url: rawUrl,
+        publishedAt: new Date().toISOString(),
+      });
+      if (stories.length >= 5) break;
+    }
+
+    return stories;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchRelatedStories(query: string): Promise<RelatedStory[]> {
   const cleanQ = query.replace(/[《》【】#"]/g, " ").trim().slice(0, 48);
   if (!cleanQ) return [];
+
+  // Primary: Bing News HTML search (returns direct publisher URLs & avoids Google RSS rate limits on CF Workers)
+  const bingStories = await fetchBingNewsCards(cleanQ);
+  if (bingStories.length > 0) return bingStories;
+
+  // Fallback: Google News RSS search
   const rssUrl = buildGoogleNewsRssUrl(`${cleanQ} when:7d`);
   const items = await fetchRssFeed(rssUrl, "相关报道", 3800);
   return items.slice(0, 5).map((r) => ({
@@ -536,7 +624,7 @@ export async function GET(req: NextRequest) {
   const summary = (searchParams.get("summary") || "").trim();
   const neteaseId = (searchParams.get("neteaseId") || "").trim();
 
-  const cacheKey = `v3|${category}|${neteaseId}|${url}|${title.slice(0, 40)}`;
+  const cacheKey = `v4|${category}|${neteaseId}|${url}|${title.slice(0, 40)}`;
   const cached = articleCache.get(cacheKey);
   if (cached && Date.now() < cached.expiresAt) {
     return NextResponse.json(cached.payload, {
@@ -601,15 +689,19 @@ export async function GET(req: NextRequest) {
   else if (category === "weibo" && title) {
     const related = await fetchRelatedStories(title);
     const headlines = related
-      .map((r) => `${r.title}（${r.source}）`)
+      .map((r) =>
+        r.summary
+          ? `${r.title}（${r.source}）：${r.summary.slice(0, 100)}`
+          : `${r.title}（${r.source}）`
+      )
       .join("；");
 
     const [aiMap, extractedBody] = await Promise.all([
       related.length > 0
         ? runWorkersAiNumbered(
-            "你是一位严谨的中文新闻编辑。请仅根据提供的相关报道标题，用 1 段 70-120 字的客观简体中文梳理该热搜话题的背景脉络；禁止编造新闻里未出现的人名、数字或结论。保留 [1] 编号。",
-            [`热搜词条：${title}｜相关新闻：${headlines}`],
-            350,
+            "你是一位严谨的中文新闻编辑。请仅根据提供的相关报道标题与摘要，用 1 段 70-130 字的客观简体中文梳理该热搜话题的起因与重点；禁止编造原文未出现的人名、数字或结论。",
+            [`热搜词条：${title}｜相关报道：${headlines}`],
+            380,
             0.2
           )
         : Promise.resolve(null),
@@ -619,22 +711,34 @@ export async function GET(req: NextRequest) {
     ]);
 
     const eventDigest = aiMap?.get(1) || "";
+    const snippetParagraphs = related
+      .map((r) => r.summary)
+      .filter((s) => s && s.length >= 20)
+      .slice(0, 3);
+
+    const paragraphs =
+      extractedBody?.paragraphs && extractedBody.paragraphs.length > 0
+        ? extractedBody.paragraphs
+        : snippetParagraphs.length > 0
+          ? snippetParagraphs
+          : summary
+            ? [summary]
+            : [];
+
     payload = {
       ok: true,
       mode: extractedBody ? "full_article" : "topic_digest",
-      paragraphs:
-        extractedBody?.paragraphs ?? (summary ? [summary] : []),
+      paragraphs,
       images: extractedBody?.images ?? [],
       relatedStories: related,
       eventDigest,
     };
   }
-  // 4. Tech / Economy / Movies / general article URL extraction (with Google News unwrap)
+  // 4. Tech / Economy / Movies / general article URL extraction (try primary first to avoid extra search calls)
   else {
-    const [primaryExtracted, related] = await Promise.all([
-      url ? extractReadableFromUrl(url) : Promise.resolve(null),
-      title ? fetchRelatedStories(title) : Promise.resolve([]),
-    ]);
+    const primaryExtracted = url ? await extractReadableFromUrl(url) : null;
+    const related =
+      !primaryExtracted && title ? await fetchRelatedStories(title) : [];
 
     const extracted =
       primaryExtracted ||
