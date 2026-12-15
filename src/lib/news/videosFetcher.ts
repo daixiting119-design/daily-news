@@ -160,12 +160,16 @@ async function fetchTopYoutubeForQuery(query: string): Promise<YtParsedVideo | n
 
 async function fetchYoutubeTrendingNewsVideos(): Promise<YtParsedVideo[]> {
   try {
-    const res = await fetchWithTimeout("https://www.youtube.com/news", 2800, {
-      "Accept-Language": "en-US,en;q=0.9",
-    });
+    const res = await fetchWithTimeout(
+      "https://www.youtube.com/news?gl=US&hl=en",
+      2800,
+      {
+        "Accept-Language": "en-US,en;q=0.9",
+      }
+    );
     if (!res.ok) return [];
     const html = await res.text();
-    return extractYoutubeVideosFromHtml(html, 12).sort(
+    return extractYoutubeVideosFromHtml(html, 16).sort(
       (a, b) => b.viewNum - a.viewNum
     );
   } catch {
@@ -195,9 +199,9 @@ export async function fetchGlobalTrendingVideos(): Promise<{
         seenKw.add(key);
         return true;
       })
-      .slice(0, 4);
+      .slice(0, 5);
 
-    // Match top 4 Google Trends to top weekly YouTube videos in parallel
+    // Match top 5 Google Trends to top weekly YouTube videos in parallel
     const matchedVideos = await Promise.all(
       combinedTrends.map((t) => fetchTopYoutubeForQuery(t.keyword))
     );
@@ -219,11 +223,13 @@ export async function fetchGlobalTrendingVideos(): Promise<{
 
     const candidates: RawCandidate[] = [];
     const usedVideoIds = new Set<string>();
+    const usedChannels = new Set<string>();
 
     combinedTrends.forEach((trend, idx) => {
       const yt = matchedVideos[idx];
       if (!yt || usedVideoIds.has(yt.videoId)) return;
       usedVideoIds.add(yt.videoId);
+      usedChannels.add(yt.channel.toLowerCase());
       candidates.push({
         originalTitle: yt.title,
         trendKeyword: trend.keyword,
@@ -240,11 +246,14 @@ export async function fetchGlobalTrendingVideos(): Promise<{
       });
     });
 
-    // Top up with breaking viral videos from YouTube News chart
+    // Top up with breaking viral videos from YouTube News US chart (1 per channel for diversity)
     for (const yt of ytNewsList) {
       if (candidates.length >= 6) break;
       if (usedVideoIds.has(yt.videoId)) continue;
+      const chKey = yt.channel.toLowerCase();
+      if (usedChannels.has(chKey)) continue;
       usedVideoIds.add(yt.videoId);
+      usedChannels.add(chKey);
       candidates.push({
         originalTitle: yt.title,
         trendKeyword: yt.channel,
@@ -280,10 +289,10 @@ export async function fetchGlobalTrendingVideos(): Promise<{
     );
 
     const aiMap = await runWorkersAiNumbered(
-      "你是一位资深国际视频新闻编辑。请把下面以 [1]、[2]... 编号的每条全球热门视频/热搜条目，分别输出一行「自然通顺的简体中文标题｜看点摘要：35-65字说清全球大众为什么今天在围观这件事」。严格保留 [1]、[2]... 编号，每条仅一行，并用中文竖线「｜」分隔标题和摘要。",
+      "你是一位资深国际视频新闻编辑。请把下面以 [1]、[2]... 编号的每条全球热门视频/热搜条目，分别输出一行「自然通顺的简体中文标题｜看点摘要：35-65字说清全球大众为什么今天在围观这件事」。专有名词或人名务必准确（不确定译名时请直接保留英文原名，严禁瞎编中文人名）。严格保留 [1]、[2]... 编号，每条仅一行，并用中文竖线「｜」分隔标题和摘要。",
       prompts,
       1100,
-      0.3
+      0.25
     );
 
     // Fallback translation if Workers AI unavailable
