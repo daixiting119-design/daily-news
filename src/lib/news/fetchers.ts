@@ -152,9 +152,22 @@ interface BskyPostView {
   record?: {
     text?: string;
   };
+  labels?: Array<{ val?: string }>;
   likeCount?: number;
   repostCount?: number;
   replyCount?: number;
+}
+
+const BSKY_NSFW_LABELS = new Set(["porn", "sexual", "nudity", "nsfw", "graphic-media"]);
+const BSKY_NSFW_REGEX = /onlyfans|nsfw|18\+|porn|nude|除毛|约炮|色情|福利姬|裸照|武器.*脸照/i;
+
+function isSafeBskyPost(p?: BskyPostView): p is BskyPostView {
+  if (!p?.uri || !p?.record?.text) return false;
+  if (Array.isArray(p.labels) && p.labels.some((l) => l.val && BSKY_NSFW_LABELS.has(l.val))) {
+    return false;
+  }
+  if (BSKY_NSFW_REGEX.test(p.record.text)) return false;
+  return true;
 }
 
 async function fetchBlueskyHotTop3(): Promise<{
@@ -164,8 +177,8 @@ async function fetchBlueskyHotTop3(): Promise<{
 } | null> {
   try {
     const feedUrl =
-      "https://public.api.bsky.app/xrpc/app.bsky.feed.getFeed?feed=at%3A%2F%2Fdid%3Aplc%3Az72i7hdynmk6r22z27h6tvur%2Fapp.bsky.feed.generator%2Fwhats-hot&limit=20";
-    const feedRes = await fetchWithTimeout(feedUrl, 2400);
+      "https://public.api.bsky.app/xrpc/app.bsky.feed.getFeed?feed=at%3A%2F%2Fdid%3Aplc%3Az72i7hdynmk6r22z27h6tvur%2Fapp.bsky.feed.generator%2Fwhats-hot&limit=50";
+    const feedRes = await fetchWithTimeout(feedUrl, 2500);
     if (!feedRes.ok) return null;
 
     const feedJson = (await feedRes.json()) as {
@@ -176,9 +189,10 @@ async function fetchBlueskyHotTop3(): Promise<{
     const topPosts = (feedJson.feed ?? [])
       .map((f) => f.post)
       .filter((p): p is BskyPostView => {
-        const text = p?.record?.text?.trim() ?? "";
-        const handle = p?.author?.handle ?? "";
-        if (!p?.uri || text.length < 25 || (p.replyCount ?? 0) < 2) {
+        if (!isSafeBskyPost(p)) return false;
+        const text = p.record?.text?.trim() ?? "";
+        const handle = p.author?.handle ?? "";
+        if (text.length < 30 || (p.replyCount ?? 0) < 3) {
           return false;
         }
         if (handle && seenAuthors.has(handle)) return false;
@@ -212,8 +226,7 @@ async function fetchBlueskyHotTop3(): Promise<{
         .map((r) => r.post)
         .filter(
           (c): c is BskyPostView =>
-            Boolean(c?.uri && c?.record?.text) &&
-            c!.record!.text!.trim().length >= 5
+            isSafeBskyPost(c) && (c.record?.text?.trim().length ?? 0) >= 6
         )
         .sort((a, b) => (b.likeCount ?? 0) - (a.likeCount ?? 0))
         .slice(0, 3)
