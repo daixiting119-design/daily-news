@@ -24,8 +24,21 @@ interface CachedEntry {
   expiresAt: number;
 }
 
+export type LazySectionId =
+  | "tech"
+  | "weibo"
+  | "global"
+  | "videos"
+  | "economy"
+  | "music"
+  | "movies";
+
 const CACHE_TTL_MS = 2 * 60 * 1000;
 let memoryCache: CachedEntry | null = null;
+const sectionCache = new Map<
+  LazySectionId,
+  { data: unknown; date: string; expiresAt: number }
+>();
 
 function getChinaDateContext() {
   const now = new Date();
@@ -145,6 +158,44 @@ export function getInstantOrCachedFeed(): {
   return { feed, needsLiveSync: true };
 }
 
+export async function getCategorySection<K extends LazySectionId>(
+  section: K,
+  forceRefresh = false
+): Promise<{
+  section: K;
+  updatedAt: string;
+  data: DailyFeedPayload["categories"][K];
+}> {
+  const ctx = getChinaDateContext();
+  const cached = sectionCache.get(section);
+  if (!forceRefresh && cached && cached.date === ctx.date && Date.now() < cached.expiresAt) {
+    return {
+      section,
+      updatedAt: ctx.iso,
+      data: cached.data as DailyFeedPayload["categories"][K],
+    };
+  }
+
+  const fetchers: Record<LazySectionId, () => Promise<unknown>> = {
+    tech: () => fetchTechAiNews(ctx.iso),
+    weibo: () => fetchWeiboHotTop10(ctx.iso),
+    global: () => fetchGlobalHotTop3(),
+    videos: () => fetchGlobalTrendingVideos(),
+    economy: () => fetchEconomyPolicyNews(ctx.iso),
+    music: () => fetchMusicNewReleases(ctx.date, ctx.year),
+    movies: () => fetchMoviesDoubanTop5(ctx.year, ctx.monthSlug),
+  };
+
+  const data = (await fetchers[section]()) as DailyFeedPayload["categories"][K];
+  sectionCache.set(section, {
+    data,
+    date: ctx.date,
+    expiresAt: Date.now() + CACHE_TTL_MS,
+  });
+
+  return { section, updatedAt: ctx.iso, data };
+}
+
 export async function getDailyFeed(forceRefresh = false): Promise<DailyFeedPayload> {
   const ctx = getChinaDateContext();
   if (
@@ -156,15 +207,24 @@ export async function getDailyFeed(forceRefresh = false): Promise<DailyFeedPaylo
     return memoryCache.payload;
   }
 
-  const [tech, weibo, global, videos, economy, music, movies] = await Promise.all([
-    fetchTechAiNews(ctx.iso),
-    fetchWeiboHotTop10(ctx.iso),
-    fetchGlobalHotTop3(),
-    fetchGlobalTrendingVideos(),
-    fetchEconomyPolicyNews(ctx.iso),
-    fetchMusicNewReleases(ctx.date, ctx.year),
-    fetchMoviesDoubanTop5(ctx.year, ctx.monthSlug),
-  ]);
+  const [techRes, weiboRes, globalRes, videosRes, economyRes, musicRes, moviesRes] =
+    await Promise.all([
+      getCategorySection("tech", forceRefresh),
+      getCategorySection("weibo", forceRefresh),
+      getCategorySection("global", forceRefresh),
+      getCategorySection("videos", forceRefresh),
+      getCategorySection("economy", forceRefresh),
+      getCategorySection("music", forceRefresh),
+      getCategorySection("movies", forceRefresh),
+    ]);
+
+  const tech = techRes.data;
+  const weibo = weiboRes.data;
+  const global = globalRes.data;
+  const videos = videosRes.data;
+  const economy = economyRes.data;
+  const music = musicRes.data;
+  const movies = moviesRes.data;
 
   const painting = getDailyPainting(ctx.dayOfYear);
 

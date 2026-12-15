@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   Bookmark,
@@ -29,16 +30,37 @@ import {
   MusicReleaseItem,
   NewsCategoryId,
 } from "@/lib/types";
-import { DailyDigestModal } from "./DailyDigestModal";
-import { AestheticsSection } from "./sections/AestheticsSection";
-import { EconomyPolicySection } from "./sections/EconomyPolicySection";
 import { GlobalHotSection } from "./sections/GlobalHotSection";
-import { GlobalVideosSection } from "./sections/GlobalVideosSection";
-import { MoviesDoubanSection } from "./sections/MoviesDoubanSection";
-import { MusicReleasesSection } from "./sections/MusicReleasesSection";
 import { TechAiSection } from "./sections/TechAiSection";
 import { WeiboHotSection } from "./sections/WeiboHotSection";
 
+// Code-split below-the-fold sections & modal for faster initial mobile bundle load
+const DailyDigestModal = dynamic(
+  () => import("./DailyDigestModal").then((m) => m.DailyDigestModal),
+  { ssr: false }
+);
+const GlobalVideosSection = dynamic(
+  () => import("./sections/GlobalVideosSection").then((m) => m.GlobalVideosSection),
+  { ssr: true }
+);
+const EconomyPolicySection = dynamic(
+  () => import("./sections/EconomyPolicySection").then((m) => m.EconomyPolicySection),
+  { ssr: true }
+);
+const MusicReleasesSection = dynamic(
+  () => import("./sections/MusicReleasesSection").then((m) => m.MusicReleasesSection),
+  { ssr: true }
+);
+const MoviesDoubanSection = dynamic(
+  () => import("./sections/MoviesDoubanSection").then((m) => m.MoviesDoubanSection),
+  { ssr: true }
+);
+const AestheticsSection = dynamic(
+  () => import("./sections/AestheticsSection").then((m) => m.AestheticsSection),
+  { ssr: true }
+);
+
+type LazySectionId = "tech" | "weibo" | "global" | "videos" | "economy" | "music" | "movies";
 type ActiveTab = "all" | NewsCategoryId | "bookmarks";
 
 interface SavedBookmark {
@@ -52,6 +74,119 @@ interface SavedBookmark {
 
 const BOOKMARKS_KEY = "daily-news-pulse:bookmarks";
 const THEME_KEY = "daily-news-pulse:theme";
+const LOADED_SECTIONS_KEY = "daily-news-pulse:loaded-sections";
+const ALL_LAZY_SECTIONS: LazySectionId[] = [
+  "tech",
+  "weibo",
+  "global",
+  "videos",
+  "economy",
+  "music",
+  "movies",
+];
+
+function createEmptyLoadedMap(defaultVal: boolean): Record<LazySectionId, boolean> {
+  return {
+    tech: defaultVal,
+    weibo: defaultVal,
+    global: defaultVal,
+    videos: defaultVal,
+    economy: defaultVal,
+    music: defaultVal,
+    movies: defaultVal,
+  };
+}
+
+function SectionSkeleton({
+  title,
+  rows = 4,
+  gridCols = 1,
+}: {
+  title: string;
+  rows?: number;
+  gridCols?: 1 | 2 | 3;
+}) {
+  return (
+    <section aria-busy="true">
+      <div className="flex items-center justify-between border-t-2 border-slate-900 pt-3 pb-2 dark:border-slate-200">
+        <div className="flex items-center gap-2">
+          <h2 className="text-lg font-bold text-slate-950 dark:text-white">{title}</h2>
+          <span className="inline-flex items-center gap-1 text-xs text-slate-400">
+            <Loader2 className="h-3 w-3 animate-spin text-[#c8102e]" />
+            加载中...
+          </span>
+        </div>
+      </div>
+      <div
+        className={`mt-3 grid gap-4 ${
+          gridCols === 3
+            ? "grid-cols-1 md:grid-cols-2 lg:grid-cols-3"
+            : gridCols === 2
+              ? "grid-cols-1 md:grid-cols-2"
+              : "grid-cols-1"
+        }`}
+      >
+        {Array.from({ length: rows }).map((_, idx) => (
+          <div
+            key={idx}
+            className="h-24 animate-pulse border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900/60"
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function LazySectionSlot({
+  sectionId,
+  title,
+  isLoaded,
+  rows,
+  gridCols,
+  onVisible,
+  children,
+}: {
+  sectionId: LazySectionId;
+  title: string;
+  isLoaded: boolean;
+  rows?: number;
+  gridCols?: 1 | 2 | 3;
+  onVisible: (id: LazySectionId) => void;
+  children: React.ReactNode;
+}) {
+  const holderRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (isLoaded) return;
+    const el = holderRef.current;
+    if (!el) return;
+
+    if (typeof IntersectionObserver === "undefined") {
+      onVisible(sectionId);
+      return;
+    }
+
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          onVisible(sectionId);
+          obs.disconnect();
+        }
+      },
+      { rootMargin: "360px 0px" }
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [isLoaded, onVisible, sectionId]);
+
+  if (isLoaded) return <>{children}</>;
+
+  return (
+    <div ref={holderRef}>
+      <SectionSkeleton title={title} rows={rows} gridCols={gridCols} />
+    </div>
+  );
+}
 
 export function NewsDashboard({
   initialFeed,
@@ -61,8 +196,10 @@ export function NewsDashboard({
   initialNeedsSync?: boolean;
 }) {
   const [feed, setFeed] = useState<DailyFeedPayload>(initialFeed);
+  const [loadedSections, setLoadedSections] = useState<Record<LazySectionId, boolean>>(
+    () => createEmptyLoadedMap(!initialNeedsSync)
+  );
   const [syncingLive, setSyncingLive] = useState(initialNeedsSync);
-  const [showLoadingShell, setShowLoadingShell] = useState(initialNeedsSync);
   const [activeTab, setActiveTab] = useState<ActiveTab>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [refreshing, setRefreshing] = useState(false);
@@ -85,6 +222,70 @@ export function NewsDashboard({
 
   const hydratedRef = useRef(false);
   const restoredFromDetailRef = useRef(false);
+  const loadedRef = useRef<Record<LazySectionId, boolean>>(createEmptyLoadedMap(!initialNeedsSync));
+  const inFlightRef = useRef<Set<LazySectionId>>(new Set());
+
+  const loadSection = useCallback(
+    async (section: LazySectionId, forceRefresh = false) => {
+      if (!forceRefresh && (loadedRef.current[section] || inFlightRef.current.has(section))) {
+        return;
+      }
+      inFlightRef.current.add(section);
+      setSyncingLive(true);
+      try {
+        const qs = `section=${section}${forceRefresh ? "&refresh=1" : ""}`;
+        const res = await fetch(`/api/news?${qs}`, { cache: "no-store" });
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          section: LazySectionId;
+          updatedAt: string;
+          data: DailyFeedPayload["categories"][LazySectionId];
+        };
+        if (json?.data) {
+          setFeed((prev) => {
+            const nextCategories = {
+              ...prev.categories,
+              [section]: json.data,
+            };
+            const liveCount = [
+              nextCategories.tech.sourceStatus,
+              nextCategories.weibo.sourceStatus,
+              nextCategories.global.sourceStatus,
+              nextCategories.videos.sourceStatus,
+              nextCategories.economy.sourceStatus,
+              nextCategories.music.sourceStatus,
+              nextCategories.movies.sourceStatus,
+              nextCategories.aesthetics.sourceStatus,
+            ].filter((s) => s === "live").length;
+            return {
+              ...prev,
+              updatedAt: json.updatedAt || prev.updatedAt,
+              liveCategoriesCount: liveCount,
+              categories: nextCategories,
+            };
+          });
+        }
+      } catch {
+        // reveal fallback quietly on error
+      } finally {
+        inFlightRef.current.delete(section);
+        loadedRef.current[section] = true;
+        setLoadedSections((prev) => ({ ...prev, [section]: true }));
+        if (inFlightRef.current.size === 0) {
+          setSyncingLive(false);
+        }
+      }
+    },
+    []
+  );
+
+  const ensureAllSectionsLoaded = useCallback(() => {
+    for (const sec of ALL_LAZY_SECTIONS) {
+      if (!loadedRef.current[sec]) {
+        void loadSection(sec);
+      }
+    }
+  }, [loadSection]);
 
   useEffect(() => {
     try {
@@ -97,7 +298,6 @@ export function NewsDashboard({
       if (storedBm) setSavedItems(JSON.parse(storedBm));
 
       // Restore tab, search query, feed snapshot, and scroll ONLY when returning from /article
-      let restoredFromDetail = false;
       const viewRaw = sessionStorage.getItem(VIEW_STATE_KEY);
       if (viewRaw) {
         const saved = JSON.parse(viewRaw) as {
@@ -107,12 +307,12 @@ export function NewsDashboard({
           restorePending?: boolean;
         };
         if (saved?.restorePending) {
-          restoredFromDetail = true;
           sessionStorage.setItem(
             VIEW_STATE_KEY,
             JSON.stringify({ ...saved, restorePending: false })
           );
           const cachedRaw = sessionStorage.getItem(FEED_CACHE_KEY);
+          const loadedRaw = sessionStorage.getItem(LOADED_SECTIONS_KEY);
           if (cachedRaw) {
             const cached = JSON.parse(cachedRaw) as DailyFeedPayload;
             if (
@@ -122,7 +322,11 @@ export function NewsDashboard({
             ) {
               restoredFromDetailRef.current = true;
               setFeed(cached);
-              setShowLoadingShell(false);
+              const parsedLoaded = loadedRaw
+                ? (JSON.parse(loadedRaw) as Record<LazySectionId, boolean>)
+                : createEmptyLoadedMap(true);
+              loadedRef.current = parsedLoaded;
+              setLoadedSections(parsedLoaded);
               setSyncingLive(false);
             }
           }
@@ -143,52 +347,49 @@ export function NewsDashboard({
           }
         }
       }
-
-      if (restoredFromDetail) {
-        setShowLoadingShell(false);
-      }
     } catch {
       // ignore storage errors
     } finally {
       hydratedRef.current = true;
     }
-  }, [initialFeed.date, initialNeedsSync]);
 
-  // Keep latest live feed snapshot in sessionStorage (never cache loading/fallback placeholder)
+    // Priority Tier 1: immediately load above-the-fold sections (Weibo ~0.5s + Tech ~2s)
+    if (initialNeedsSync && !restoredFromDetailRef.current) {
+      void loadSection("weibo");
+      void loadSection("tech");
+    }
+  }, [initialFeed.date, initialNeedsSync, loadSection]);
+
+  // Trigger section fetch when switching tabs, searching, or opening digest modal
   useEffect(() => {
-    if (showLoadingShell || (!hydratedRef.current && initialNeedsSync)) return;
+    if (
+      activeTab !== "all" &&
+      activeTab !== "aesthetics" &&
+      activeTab !== "bookmarks"
+    ) {
+      void loadSection(activeTab as LazySectionId);
+    }
+  }, [activeTab, loadSection]);
+
+  useEffect(() => {
+    if (searchQuery.trim() || digestOpen) {
+      ensureAllSectionsLoaded();
+    }
+  }, [searchQuery, digestOpen, ensureAllSectionsLoaded]);
+
+  // Keep latest feed snapshot & loaded state in sessionStorage
+  useEffect(() => {
+    if (!hydratedRef.current && initialNeedsSync) return;
     try {
       sessionStorage.setItem(FEED_CACHE_KEY, JSON.stringify(feed));
+      sessionStorage.setItem(
+        LOADED_SECTIONS_KEY,
+        JSON.stringify(loadedSections)
+      );
     } catch {
       // ignore quota/private mode errors
     }
-  }, [feed, initialNeedsSync, showLoadingShell]);
-
-  // Fetch fresh live news when opening page (skip if just returned from detail page with live cache)
-  useEffect(() => {
-    if (!initialNeedsSync || restoredFromDetailRef.current) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch("/api/news", { cache: "no-store" });
-        if (!res.ok) return;
-        const data = (await res.json()) as DailyFeedPayload;
-        if (!cancelled && data?.categories) {
-          setFeed(data);
-        }
-      } catch {
-        // keep fallback only if network fails completely
-      } finally {
-        if (!cancelled) {
-          setShowLoadingShell(false);
-          setSyncingLive(false);
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [initialNeedsSync]);
+  }, [feed, loadedSections, initialNeedsSync]);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -490,7 +691,10 @@ export function NewsDashboard({
       if (!res.ok) throw new Error("refresh failed");
       const data = (await res.json()) as DailyFeedPayload;
       setFeed(data);
-      showToast("已刷新六大板块最新内容");
+      const allLoaded = createEmptyLoadedMap(true);
+      loadedRef.current = allLoaded;
+      setLoadedSections(allLoaded);
+      showToast("已刷新全部板块最新内容");
     } catch {
       showToast("刷新失败，请稍后重试");
     } finally {
@@ -826,138 +1030,153 @@ export function NewsDashboard({
         </div>
       </header>
 
-      {/* Main Editorial Content */}
+      {/* Main Editorial Content (Progressive Section Lazy Loading) */}
       <main className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 lg:px-8">
-        {showLoadingShell ? (
-          <div className="space-y-8 py-4">
-            <div className="flex items-center gap-2.5 border-l-2 border-[#c8102e] bg-slate-50 px-4 py-3 text-xs font-medium text-slate-700 dark:bg-slate-900/70 dark:text-slate-300">
-              <Loader2 className="h-4 w-4 animate-spin text-[#c8102e]" />
-              正在加载今日最新实时资讯、微博热搜、全球热帖与热门视频，请稍候...
-            </div>
-
-            <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
-              <div className="space-y-4 lg:col-span-7">
-                <div className="h-6 w-36 animate-pulse bg-slate-200 dark:bg-slate-800" />
-                <div className="h-28 w-full animate-pulse bg-slate-100 dark:bg-slate-900" />
-                <div className="h-20 w-full animate-pulse bg-slate-100 dark:bg-slate-900" />
-                <div className="h-20 w-full animate-pulse bg-slate-100 dark:bg-slate-900" />
-              </div>
-              <div className="space-y-3 lg:col-span-5">
-                <div className="h-6 w-32 animate-pulse bg-slate-200 dark:bg-slate-800" />
-                {Array.from({ length: 6 }).map((_, i) => (
-                  <div
-                    key={i}
-                    className="h-8 w-full animate-pulse bg-slate-100 dark:bg-slate-900"
-                  />
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-              {Array.from({ length: 3 }).map((_, i) => (
-                <div
-                  key={i}
-                  className="h-48 animate-pulse border border-slate-200 bg-slate-100 dark:border-slate-800 dark:bg-slate-900"
-                />
-              ))}
-            </div>
-          </div>
-        ) : (
-          <>
         {activeTab === "all" && (
           <div className="space-y-10">
-            {/* Row 1: Tech AI (7 cols) + Weibo Hot Top 10 (5 cols) */}
+            {/* Row 1 (Above the fold): Tech AI (7 cols) + Weibo Hot Top 10 (5 cols) */}
             <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
               <div className="lg:col-span-7">
-                <TechAiSection
-                  items={filteredTech}
-                  sourceStatus={feed.categories.tech.sourceStatus}
-                  fetchedFrom={feed.categories.tech.fetchedFrom}
-                  compact
-                  bookmarks={bookmarkIds}
-                  onToggleBookmark={toggleBookmark}
-                  onViewAll={() => setActiveTab("tech")}
-                />
+                {loadedSections.tech ? (
+                  <TechAiSection
+                    items={filteredTech}
+                    sourceStatus={feed.categories.tech.sourceStatus}
+                    fetchedFrom={feed.categories.tech.fetchedFrom}
+                    compact
+                    bookmarks={bookmarkIds}
+                    onToggleBookmark={toggleBookmark}
+                    onViewAll={() => setActiveTab("tech")}
+                  />
+                ) : (
+                  <SectionSkeleton title="科技前沿" rows={4} />
+                )}
               </div>
               <div className="lg:col-span-5">
-                <WeiboHotSection
-                  items={filteredWeibo}
-                  sourceStatus={feed.categories.weibo.sourceStatus}
-                  fetchedFrom={feed.categories.weibo.fetchedFrom}
-                  compact
-                  bookmarks={bookmarkIds}
-                  onToggleBookmark={toggleBookmark}
-                  onViewAll={() => setActiveTab("weibo")}
-                />
+                {loadedSections.weibo ? (
+                  <WeiboHotSection
+                    items={filteredWeibo}
+                    sourceStatus={feed.categories.weibo.sourceStatus}
+                    fetchedFrom={feed.categories.weibo.fetchedFrom}
+                    compact
+                    bookmarks={bookmarkIds}
+                    onToggleBookmark={toggleBookmark}
+                    onViewAll={() => setActiveTab("weibo")}
+                  />
+                ) : (
+                  <SectionSkeleton title="微博热搜" rows={5} />
+                )}
               </div>
             </div>
 
-            {/* Row 2: Global Hot Top 3 Posts + Top 3 Comments */}
-            <GlobalHotSection
-              items={filteredGlobal}
-              sourceStatus={feed.categories.global.sourceStatus}
-              fetchedFrom={feed.categories.global.fetchedFrom}
-              compact
-              bookmarks={bookmarkIds}
-              onToggleBookmark={toggleBookmark}
-              onViewAll={() => setActiveTab("global")}
-            />
+            {/* Row 2 (Lazy-loaded via IntersectionObserver): Global Hot Top 3 */}
+            <LazySectionSlot
+              sectionId="global"
+              title="全球热帖"
+              isLoaded={loadedSections.global}
+              rows={3}
+              onVisible={loadSection}
+            >
+              <GlobalHotSection
+                items={filteredGlobal}
+                sourceStatus={feed.categories.global.sourceStatus}
+                fetchedFrom={feed.categories.global.fetchedFrom}
+                compact
+                bookmarks={bookmarkIds}
+                onToggleBookmark={toggleBookmark}
+                onViewAll={() => setActiveTab("global")}
+              />
+            </LazySectionSlot>
 
-            {/* Row 2b: Global Trending Videos (YouTube + Google Trends) */}
-            <GlobalVideosSection
-              items={filteredVideos}
-              sourceStatus={feed.categories.videos?.sourceStatus ?? "fallback"}
-              fetchedFrom={
-                feed.categories.videos?.fetchedFrom ?? "YouTube + Google 热搜"
-              }
-              compact
-              playingVideoId={playerMode === "youtube" ? youtubeVideoId : null}
-              onPlayVideo={handlePlayVideo}
-              bookmarks={bookmarkIds}
-              onToggleBookmark={toggleBookmark}
-              onViewAll={() => setActiveTab("videos")}
-            />
+            {/* Row 2b (Lazy-loaded): Global Trending Videos (YouTube + Google Trends) */}
+            <LazySectionSlot
+              sectionId="videos"
+              title="全球热门视频"
+              isLoaded={loadedSections.videos}
+              rows={3}
+              gridCols={3}
+              onVisible={loadSection}
+            >
+              <GlobalVideosSection
+                items={filteredVideos}
+                sourceStatus={feed.categories.videos?.sourceStatus ?? "fallback"}
+                fetchedFrom={
+                  feed.categories.videos?.fetchedFrom ?? "YouTube + Google 热搜"
+                }
+                compact
+                playingVideoId={playerMode === "youtube" ? youtubeVideoId : null}
+                onPlayVideo={handlePlayVideo}
+                bookmarks={bookmarkIds}
+                onToggleBookmark={toggleBookmark}
+                onViewAll={() => setActiveTab("videos")}
+              />
+            </LazySectionSlot>
 
-            {/* Row 3: Domestic Economy Policy Documents */}
-            <EconomyPolicySection
-              items={filteredEco}
-              sourceStatus={feed.categories.economy.sourceStatus}
-              fetchedFrom={feed.categories.economy.fetchedFrom}
-              compact
-              bookmarks={bookmarkIds}
-              onToggleBookmark={toggleBookmark}
-              onViewAll={() => setActiveTab("economy")}
-            />
+            {/* Row 3 (Lazy-loaded): Domestic Economy Policy Documents */}
+            <LazySectionSlot
+              sectionId="economy"
+              title="国内经济"
+              isLoaded={loadedSections.economy}
+              rows={4}
+              gridCols={2}
+              onVisible={loadSection}
+            >
+              <EconomyPolicySection
+                items={filteredEco}
+                sourceStatus={feed.categories.economy.sourceStatus}
+                fetchedFrom={feed.categories.economy.fetchedFrom}
+                compact
+                bookmarks={bookmarkIds}
+                onToggleBookmark={toggleBookmark}
+                onViewAll={() => setActiveTab("economy")}
+              />
+            </LazySectionSlot>
 
-            {/* Row 3: Playable Music New Releases */}
-            <MusicReleasesSection
-              items={filteredMusic}
-              sourceStatus={feed.categories.music.sourceStatus}
-              fetchedFrom={feed.categories.music.fetchedFrom}
-              compact
-              playingId={currentTrack?.id ?? null}
-              loadingId={loadingMusicId}
-              isPlaying={isPlaying}
-              onPlayTrack={handlePlayTrack}
-              bookmarks={bookmarkIds}
-              onToggleBookmark={toggleBookmark}
-              onViewAll={() => setActiveTab("music")}
-            />
+            {/* Row 4 (Lazy-loaded): Playable Music New Releases */}
+            <LazySectionSlot
+              sectionId="music"
+              title="音乐新声"
+              isLoaded={loadedSections.music}
+              rows={3}
+              gridCols={3}
+              onVisible={loadSection}
+            >
+              <MusicReleasesSection
+                items={filteredMusic}
+                sourceStatus={feed.categories.music.sourceStatus}
+                fetchedFrom={feed.categories.music.fetchedFrom}
+                compact
+                playingId={currentTrack?.id ?? null}
+                loadingId={loadingMusicId}
+                isPlaying={isPlaying}
+                onPlayTrack={handlePlayTrack}
+                bookmarks={bookmarkIds}
+                onToggleBookmark={toggleBookmark}
+                onViewAll={() => setActiveTab("music")}
+              />
+            </LazySectionSlot>
 
-            {/* Row 4: Current-Month Movies / TV / Anime Douban Top 5 */}
-            <MoviesDoubanSection
-              allTop5={filteredMovies.allTop5}
-              byType={filteredMovies.byType}
-              monthLabel={feed.monthLabel}
-              sourceStatus={filteredMovies.sourceStatus}
-              fetchedFrom={filteredMovies.fetchedFrom}
-              compact
-              bookmarks={bookmarkIds}
-              onToggleBookmark={toggleBookmark}
-              onViewAll={() => setActiveTab("movies")}
-            />
+            {/* Row 5 (Lazy-loaded): Current-Month Movies / TV / Anime Douban Top 5 */}
+            <LazySectionSlot
+              sectionId="movies"
+              title="当月影视"
+              isLoaded={loadedSections.movies}
+              rows={4}
+              onVisible={loadSection}
+            >
+              <MoviesDoubanSection
+                allTop5={filteredMovies.allTop5}
+                byType={filteredMovies.byType}
+                monthLabel={feed.monthLabel}
+                sourceStatus={filteredMovies.sourceStatus}
+                fetchedFrom={filteredMovies.fetchedFrom}
+                compact
+                bookmarks={bookmarkIds}
+                onToggleBookmark={toggleBookmark}
+                onViewAll={() => setActiveTab("movies")}
+              />
+            </LazySectionSlot>
 
-            {/* Row 5: Aesthetics Daily Masterpiece */}
+            {/* Row 6: Aesthetics Daily Masterpiece */}
             <AestheticsSection
               painting={feed.categories.aesthetics.painting}
               sourceStatus={feed.categories.aesthetics.sourceStatus}
@@ -969,85 +1188,106 @@ export function NewsDashboard({
           </div>
         )}
 
-        {activeTab === "tech" && (
-          <TechAiSection
-            items={filteredTech}
-            sourceStatus={feed.categories.tech.sourceStatus}
-            fetchedFrom={feed.categories.tech.fetchedFrom}
-            bookmarks={bookmarkIds}
-            onToggleBookmark={toggleBookmark}
-          />
-        )}
+        {activeTab === "tech" &&
+          (loadedSections.tech ? (
+            <TechAiSection
+              items={filteredTech}
+              sourceStatus={feed.categories.tech.sourceStatus}
+              fetchedFrom={feed.categories.tech.fetchedFrom}
+              bookmarks={bookmarkIds}
+              onToggleBookmark={toggleBookmark}
+            />
+          ) : (
+            <SectionSkeleton title="科技前沿" rows={5} />
+          ))}
 
-        {activeTab === "weibo" && (
-          <WeiboHotSection
-            items={filteredWeibo}
-            sourceStatus={feed.categories.weibo.sourceStatus}
-            fetchedFrom={feed.categories.weibo.fetchedFrom}
-            bookmarks={bookmarkIds}
-            onToggleBookmark={toggleBookmark}
-          />
-        )}
+        {activeTab === "weibo" &&
+          (loadedSections.weibo ? (
+            <WeiboHotSection
+              items={filteredWeibo}
+              sourceStatus={feed.categories.weibo.sourceStatus}
+              fetchedFrom={feed.categories.weibo.fetchedFrom}
+              bookmarks={bookmarkIds}
+              onToggleBookmark={toggleBookmark}
+            />
+          ) : (
+            <SectionSkeleton title="微博热搜" rows={6} />
+          ))}
 
-        {activeTab === "global" && (
-          <GlobalHotSection
-            items={filteredGlobal}
-            sourceStatus={feed.categories.global.sourceStatus}
-            fetchedFrom={feed.categories.global.fetchedFrom}
-            bookmarks={bookmarkIds}
-            onToggleBookmark={toggleBookmark}
-          />
-        )}
+        {activeTab === "global" &&
+          (loadedSections.global ? (
+            <GlobalHotSection
+              items={filteredGlobal}
+              sourceStatus={feed.categories.global.sourceStatus}
+              fetchedFrom={feed.categories.global.fetchedFrom}
+              bookmarks={bookmarkIds}
+              onToggleBookmark={toggleBookmark}
+            />
+          ) : (
+            <SectionSkeleton title="全球热帖" rows={3} />
+          ))}
 
-        {activeTab === "videos" && (
-          <GlobalVideosSection
-            items={filteredVideos}
-            sourceStatus={feed.categories.videos?.sourceStatus ?? "fallback"}
-            fetchedFrom={
-              feed.categories.videos?.fetchedFrom ?? "YouTube + Google 热搜"
-            }
-            playingVideoId={playerMode === "youtube" ? youtubeVideoId : null}
-            onPlayVideo={handlePlayVideo}
-            bookmarks={bookmarkIds}
-            onToggleBookmark={toggleBookmark}
-          />
-        )}
+        {activeTab === "videos" &&
+          (loadedSections.videos ? (
+            <GlobalVideosSection
+              items={filteredVideos}
+              sourceStatus={feed.categories.videos?.sourceStatus ?? "fallback"}
+              fetchedFrom={
+                feed.categories.videos?.fetchedFrom ?? "YouTube + Google 热搜"
+              }
+              playingVideoId={playerMode === "youtube" ? youtubeVideoId : null}
+              onPlayVideo={handlePlayVideo}
+              bookmarks={bookmarkIds}
+              onToggleBookmark={toggleBookmark}
+            />
+          ) : (
+            <SectionSkeleton title="全球热门视频" rows={6} gridCols={3} />
+          ))}
 
-        {activeTab === "economy" && (
-          <EconomyPolicySection
-            items={filteredEco}
-            sourceStatus={feed.categories.economy.sourceStatus}
-            fetchedFrom={feed.categories.economy.fetchedFrom}
-            bookmarks={bookmarkIds}
-            onToggleBookmark={toggleBookmark}
-          />
-        )}
+        {activeTab === "economy" &&
+          (loadedSections.economy ? (
+            <EconomyPolicySection
+              items={filteredEco}
+              sourceStatus={feed.categories.economy.sourceStatus}
+              fetchedFrom={feed.categories.economy.fetchedFrom}
+              bookmarks={bookmarkIds}
+              onToggleBookmark={toggleBookmark}
+            />
+          ) : (
+            <SectionSkeleton title="国内经济" rows={4} gridCols={2} />
+          ))}
 
-        {activeTab === "music" && (
-          <MusicReleasesSection
-            items={filteredMusic}
-            sourceStatus={feed.categories.music.sourceStatus}
-            fetchedFrom={feed.categories.music.fetchedFrom}
-            playingId={currentTrack?.id ?? null}
-            loadingId={loadingMusicId}
-            isPlaying={isPlaying}
-            onPlayTrack={handlePlayTrack}
-            bookmarks={bookmarkIds}
-            onToggleBookmark={toggleBookmark}
-          />
-        )}
+        {activeTab === "music" &&
+          (loadedSections.music ? (
+            <MusicReleasesSection
+              items={filteredMusic}
+              sourceStatus={feed.categories.music.sourceStatus}
+              fetchedFrom={feed.categories.music.fetchedFrom}
+              playingId={currentTrack?.id ?? null}
+              loadingId={loadingMusicId}
+              isPlaying={isPlaying}
+              onPlayTrack={handlePlayTrack}
+              bookmarks={bookmarkIds}
+              onToggleBookmark={toggleBookmark}
+            />
+          ) : (
+            <SectionSkeleton title="音乐新声" rows={6} gridCols={3} />
+          ))}
 
-        {activeTab === "movies" && (
-          <MoviesDoubanSection
-            allTop5={filteredMovies.allTop5}
-            byType={filteredMovies.byType}
-            monthLabel={feed.monthLabel}
-            sourceStatus={filteredMovies.sourceStatus}
-            fetchedFrom={filteredMovies.fetchedFrom}
-            bookmarks={bookmarkIds}
-            onToggleBookmark={toggleBookmark}
-          />
-        )}
+        {activeTab === "movies" &&
+          (loadedSections.movies ? (
+            <MoviesDoubanSection
+              allTop5={filteredMovies.allTop5}
+              byType={filteredMovies.byType}
+              monthLabel={feed.monthLabel}
+              sourceStatus={filteredMovies.sourceStatus}
+              fetchedFrom={filteredMovies.fetchedFrom}
+              bookmarks={bookmarkIds}
+              onToggleBookmark={toggleBookmark}
+            />
+          ) : (
+            <SectionSkeleton title="当月影视" rows={5} />
+          ))}
 
         {activeTab === "aesthetics" && (
           <AestheticsSection
@@ -1177,8 +1417,6 @@ export function NewsDashboard({
               </ul>
             )}
           </section>
-        )}
-          </>
         )}
       </main>
 
@@ -1336,11 +1574,13 @@ export function NewsDashboard({
         </div>
       )}
 
-      <DailyDigestModal
-        feed={feed}
-        open={digestOpen}
-        onClose={() => setDigestOpen(false)}
-      />
+      {digestOpen && (
+        <DailyDigestModal
+          feed={feed}
+          open={digestOpen}
+          onClose={() => setDigestOpen(false)}
+        />
+      )}
 
       {toastMsg && (
         <div className="fixed bottom-16 left-1/2 z-50 -translate-x-1/2 bg-slate-900 px-4 py-2 text-xs font-medium text-white shadow-lg dark:bg-white dark:text-slate-950">

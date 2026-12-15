@@ -1,8 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
-import { buildDailyDigestMarkdown, getDailyFeed } from "@/lib/news/aggregator";
+import {
+  buildDailyDigestMarkdown,
+  getCategorySection,
+  getDailyFeed,
+  LazySectionId,
+} from "@/lib/news/aggregator";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const VALID_SECTIONS = new Set<LazySectionId>([
+  "tech",
+  "weibo",
+  "global",
+  "videos",
+  "economy",
+  "music",
+  "movies",
+]);
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -10,8 +25,19 @@ export async function GET(request: NextRequest) {
     searchParams.get("refresh") === "1" ||
     searchParams.get("refresh") === "true";
   const format = searchParams.get("format");
+  const sectionParam = searchParams.get("section") as LazySectionId | null;
 
   try {
+    if (sectionParam && VALID_SECTIONS.has(sectionParam)) {
+      const part = await getCategorySection(sectionParam, forceRefresh);
+      return NextResponse.json(part, {
+        status: 200,
+        headers: {
+          "Cache-Control": "no-store, no-cache, must-revalidate",
+        },
+      });
+    }
+
     const feed = await getDailyFeed(forceRefresh);
 
     if (format === "markdown") {

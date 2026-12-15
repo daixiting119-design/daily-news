@@ -52,6 +52,8 @@ export function AestheticsSection({
               src={painting.imageUrl}
               alt={`${painting.title} - ${painting.artist}`}
               className="max-h-[380px] w-full object-contain bg-slate-100 dark:bg-slate-950"
+              loading="lazy"
+              decoding="async"
             />
           </div>
           <p className="mt-2 text-center text-[11px] text-slate-400">
