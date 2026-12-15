@@ -41,15 +41,16 @@ export async function fetchTechAiNews(todayIso: string): Promise<{
   fetchedFrom: string;
 }> {
   const rssUrls = [
+    "https://www.qbitai.com/feed",
+    "https://www.ithome.com/rss/",
+    "https://www.oschina.net/news/rss",
     buildGoogleNewsRssUrl(
       "人工智能 OR 大模型 OR OpenAI OR DeepSeek OR Claude OR Gemini OR 具身智能 when:3d"
     ),
-    "https://www.jiqizhixin.com/rss",
-    "https://www.qbitai.com/feed",
   ];
 
   const rssResults = await Promise.all(
-    rssUrls.map((url) => fetchRssFeed(url, "AI 科技资讯", 2200))
+    rssUrls.map((url) => fetchRssFeed(url, "AI 科技资讯", 3000))
   );
 
   const rawItems: TechNewsItem[] = [];
@@ -812,6 +813,7 @@ export async function fetchEconomyPolicyNews(todayIso: string): Promise<{
   fetchedFrom: string;
 }> {
   const urls = [
+    "https://www.chinanews.com.cn/rss/finance.xml",
     buildGoogleNewsRssUrl(
       "(国务院 OR 发改委 OR 央行 OR 财政部 OR 商务部 OR 工信部 OR 证监会) (印发 OR 意见 OR 通知 OR 实施方案 OR 行动计划 OR 政策文件) when:7d"
     ),
@@ -819,13 +821,22 @@ export async function fetchEconomyPolicyNews(todayIso: string): Promise<{
   ];
 
   const batches = await Promise.all(
-    urls.map((u) => fetchRssFeed(u, "国内政策财经", 2200))
+    urls.map((u, idx) =>
+      fetchRssFeed(u, idx === 0 ? "中新网财经" : "国内政策财经", 3200)
+    )
   );
   const flat = batches.flat();
 
-  const filtered = dedupeByTitle(
-    flat.filter((e) => isDomesticPolicyDocument(e.title, e.description))
-  ).slice(0, 6);
+  const strictPolicy = flat.filter((e) =>
+    isDomesticPolicyDocument(e.title, e.description)
+  );
+  const broadEconomy = flat.filter((e) =>
+    /政策|财政|金融|央行|发改|工信|商务|证监会|产业|经济|投资|消费|外贸|制造业|人工智能/.test(
+      `${e.title} ${e.description}`
+    )
+  );
+
+  const filtered = dedupeByTitle([...strictPolicy, ...broadEconomy]).slice(0, 6);
 
   if (filtered.length >= 3) {
     const items: EconomyPolicyItem[] = filtered.map((entry, idx) => {

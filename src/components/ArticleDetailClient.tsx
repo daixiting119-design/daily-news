@@ -602,7 +602,9 @@ export function ArticleDetailClient({
             )}
           </div>
 
-          {(globalItem || articleData?.originalParagraphs?.length) && (
+          {(globalItem ||
+            articleData?.originalParagraphs?.length ||
+            detailComments.some((c) => Boolean(c.originalText))) && (
             <button
               type="button"
               onClick={() => setShowOriginal((prev) => !prev)}
@@ -864,8 +866,8 @@ export function ArticleDetailClient({
           </section>
         )}
 
-        {/* Hot Comments Section (Global Hot, expanded up to 10 replies) */}
-        {activeCategory === "global" && detailComments.length > 0 && (
+        {/* Hot Comments Section (Global Hot & Hacker News) */}
+        {detailComments.length > 0 && (
           <section className="mt-8 border-t-2 border-slate-900 pt-4 dark:border-slate-200">
             <h2 className="text-base font-bold text-slate-950 dark:text-white">
               热门评论（共 {detailComments.length} 条）

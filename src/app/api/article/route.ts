@@ -433,7 +433,7 @@ async function fetchRelatedStories(query: string): Promise<RelatedStory[]> {
   const cleanQ = query.replace(/[《》【】#"]/g, " ").trim().slice(0, 48);
   if (!cleanQ) return [];
   const rssUrl = buildGoogleNewsRssUrl(`${cleanQ} when:7d`);
-  const items = await fetchRssFeed(rssUrl, "相关报道", 2600);
+  const items = await fetchRssFeed(rssUrl, "相关报道", 3800);
   return items.slice(0, 5).map((r) => ({
     title: r.title,
     summary: r.description,
@@ -441,6 +441,91 @@ async function fetchRelatedStories(query: string): Promise<RelatedStory[]> {
     url: r.link,
     publishedAt: r.pubDate,
   }));
+}
+
+async function fetchHackerNewsItemDetail(
+  hnUrl: string,
+  extractReadableFromUrl: (u: string) => Promise<{
+    title: string;
+    paragraphs: string[];
+    images: string[];
+  } | null>
+): Promise<ArticleDetailResponse | null> {
+  const m = hnUrl.match(/news\.ycombinator\.com\/item\?id=(\d+)/);
+  if (!m) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    const res = await fetch(
+      `https://hn.algolia.com/api/v1/items/${m[1]}`,
+      { signal: controller.signal }
+    );
+    if (!res.ok) return null;
+
+    interface HnNode {
+      id?: number;
+      author?: string;
+      text?: string;
+      url?: string;
+      title?: string;
+      children?: HnNode[];
+    }
+    const item = (await res.json()) as HnNode;
+    const rawComments = (item.children ?? [])
+      .filter((c) => c?.text && stripTags(c.text).length >= 12)
+      .slice(0, 8)
+      .map((c) => ({
+        id: `hn-c-${c.id ?? Math.random()}`,
+        author: c.author || "HN用户",
+        orig: stripTags(c.text!).slice(0, 320),
+        replyCount: c.children?.length ?? 0,
+      }));
+
+    const postSelfText = item.text ? stripTags(item.text) : "";
+    const externalExtract = item.url ? await extractReadableFromUrl(item.url) : null;
+
+    const baseParas = externalExtract?.paragraphs.length
+      ? externalExtract.paragraphs
+      : postSelfText
+        ? [postSelfText]
+        : [];
+
+    const englishParas = baseParas.slice(0, 10);
+    const needTranslateParas = englishParas.length > 0 && !hasChinese(englishParas.slice(0, 3).join(" "));
+    const toTranslate = [
+      ...(needTranslateParas ? englishParas : []),
+      ...rawComments.map((c) => c.orig),
+    ];
+
+    const translated = toTranslate.length > 0 ? await translateBatchToChinese(toTranslate) : [];
+    const offset = needTranslateParas ? englishParas.length : 0;
+
+    const finalParas = needTranslateParas
+      ? englishParas.map((orig, i) => translated[i] || orig)
+      : baseParas;
+
+    const comments: GlobalHotComment[] = rawComments.map((c, i) => ({
+      id: c.id,
+      author: c.author,
+      text: translated[offset + i] || c.orig,
+      originalText: c.orig,
+      replyCount: c.replyCount,
+    }));
+
+    return {
+      ok: true,
+      mode: finalParas.length > 0 ? "full_article" : "social_thread",
+      paragraphs: finalParas,
+      originalParagraphs: needTranslateParas ? englishParas : undefined,
+      images: externalExtract?.images ?? [],
+      comments,
+      sourceTitle: externalExtract?.title || item.title,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function GET(req: NextRequest) {
@@ -451,7 +536,7 @@ export async function GET(req: NextRequest) {
   const summary = (searchParams.get("summary") || "").trim();
   const neteaseId = (searchParams.get("neteaseId") || "").trim();
 
-  const cacheKey = `v2|${category}|${neteaseId}|${url}|${title.slice(0, 40)}`;
+  const cacheKey = `v3|${category}|${neteaseId}|${url}|${title.slice(0, 40)}`;
   const cached = articleCache.get(cacheKey);
   if (cached && Date.now() < cached.expiresAt) {
     return NextResponse.json(cached.payload, {
@@ -506,6 +591,11 @@ export async function GET(req: NextRequest) {
   else if (category === "global" && url.includes("bsky.app/profile/")) {
     const thread = await fetchBlueskyThreadDetail(url);
     if (thread) payload = thread;
+  }
+  // 2b. Hacker News discussion item (comments + target article body)
+  else if (url.includes("news.ycombinator.com/item?id=")) {
+    const hn = await fetchHackerNewsItemDetail(url, extractReadableFromUrl);
+    if (hn) payload = hn;
   }
   // 3. Weibo hot search topic -> related news coverage + full article body + AI event digest
   else if (category === "weibo" && title) {
