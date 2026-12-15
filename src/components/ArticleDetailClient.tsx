@@ -491,6 +491,7 @@ export function ArticleDetailClient({
           <div className="flex items-center gap-3 min-w-0">
             <Link
               href="/"
+              scroll={false}
               className="inline-flex shrink-0 items-center gap-1.5 border border-slate-300 px-2.5 py-1 text-xs font-semibold text-slate-800 transition-colors hover:border-[#c8102e] hover:text-[#c8102e] dark:border-slate-700 dark:text-slate-200 dark:hover:border-red-400 dark:hover:text-red-400"
             >
               <ArrowLeft className="h-3.5 w-3.5" />

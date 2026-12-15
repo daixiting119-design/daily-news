@@ -87,11 +87,25 @@ function stripTags(html: string): string {
 }
 
 const BOILERPLATE_RE =
-  /copyright|版权所有|备案号|京ICP|沪ICP|粤ICP|扫码关注|微信扫一扫|责任编辑[:：]?$|上一篇|下一篇|相关阅读|点击查看|返回首页|免责声明|未经授权|违法和不良信息举报|广告热线/i;
+  /copyright|版权所有|备案号|京ICP|沪ICP|粤ICP|扫码关注|微信扫一扫|责任编辑[:：]?$|上一篇|下一篇|相关阅读|点击查看|返回首页|免责声明|未经授权|违法和不良信息举报|广告热线|联系销售团队|为何选择\s*OpenAI/i;
+
+function extractContainerBlock(html: string): string | null {
+  const patterns = [
+    /<article\b[^>]*>([\s\S]*?)<\/article>/i,
+    /<main\b[^>]*>([\s\S]*?)<\/main>/i,
+    /<div\b[^>]+(?:id|class)=["'][^"']*(?:js_content|TRS_Editor|pages_content|left_zw|article-content|article_content|post-content|entry-content|news-content|detail-content)[^"']*["'][^>]*>([\s\S]*?)<\/div>/i,
+  ];
+  for (const re of patterns) {
+    const m = html.match(re);
+    if (m && m[1] && m[1].length > 350) return m[1];
+  }
+  return null;
+}
 
 function extractArticleFromHtml(
   html: string,
-  baseUrl: string
+  baseUrl: string,
+  knownTitle = ""
 ): {
   title: string;
   paragraphs: string[];
@@ -118,33 +132,43 @@ function extractArticleFromHtml(
     }
   }
 
-  // Strip scripts, styles, nav, header, footer, aside
+  // Strip scripts, styles, nav, header, footer, aside, form
   const cleanedHtml = html
     .replace(/<(script|style|noscript|svg|nav|header|footer|aside|form)[^>]*>[\s\S]*?<\/\1>/gi, " ")
     .replace(/<!--[\s\S]*?-->/g, " ");
 
-  // Prefer <article> or <main> block if reasonably substantial
-  const articleMatch =
-    cleanedHtml.match(/<article[^>]*>([\s\S]*?)<\/article>/i) ||
-    cleanedHtml.match(/<main[^>]*>([\s\S]*?)<\/main>/i);
-  const candidateScope =
-    articleMatch && articleMatch[1].length > 400 ? articleMatch[1] : cleanedHtml;
+  const containerBlock = extractContainerBlock(cleanedHtml);
+  const extractParasFromScope = (scope: string): string[] => {
+    const matches = [
+      ...scope.matchAll(/<(?:p|h2|h3|blockquote)[^>]*>([\s\S]*?)<\/(?:p|h2|h3|blockquote)>/gi),
+    ];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    const normTitle = knownTitle.replace(/\s+/g, "").slice(0, 18);
 
-  const pMatches = [
-    ...candidateScope.matchAll(/<(?:p|h2|h3|blockquote|li)[^>]*>([\s\S]*?)<\/(?:p|h2|h3|blockquote|li)>/gi),
-  ];
+    for (const m of matches) {
+      const text = stripTags(m[1]);
+      if (text.length < 18) continue;
+      if (BOILERPLATE_RE.test(text)) continue;
+      // Skip duplicate page title echo on first few elements
+      const normText = text.replace(/\s+/g, "");
+      if (normTitle && normText.includes(normTitle) && text.length < knownTitle.length + 28) {
+        continue;
+      }
+      if (seen.has(text)) continue;
+      seen.add(text);
+      out.push(text);
+      if (out.length >= 28) break;
+    }
+    return out;
+  };
 
-  const seen = new Set<string>();
-  const paragraphs: string[] = [];
-
-  for (const m of pMatches) {
-    const text = stripTags(m[1]);
-    if (text.length < 18) continue;
-    if (BOILERPLATE_RE.test(text)) continue;
-    if (seen.has(text)) continue;
-    seen.add(text);
-    paragraphs.push(text);
-    if (paragraphs.length >= 28) break;
+  let paragraphs = containerBlock ? extractParasFromScope(containerBlock) : [];
+  if (paragraphs.length < 2) {
+    const bodyParagraphs = extractParasFromScope(cleanedHtml);
+    if (bodyParagraphs.length > paragraphs.length) {
+      paragraphs = bodyParagraphs;
+    }
   }
 
   // Fallback to meta description if very sparse
@@ -163,6 +187,75 @@ function extractArticleFromHtml(
   }
 
   return { title, paragraphs, images };
+}
+
+async function resolveGoogleNewsUrl(rawUrl: string): Promise<string | null> {
+  const idMatch = rawUrl.match(/news\.google\.com\/(?:rss\/)?articles\/([^/?#]+)/);
+  if (!idMatch) return null;
+  const articleId = idMatch[1];
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const pageUrl = `https://news.google.com/articles/${articleId}`;
+    const htmlRes = await fetch(pageUrl, {
+      signal: controller.signal,
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      },
+    });
+    if (!htmlRes.ok) return null;
+    const html = await htmlRes.text();
+    const sg = html.match(/data-n-a-sg="([^"]+)"/)?.[1];
+    const ts = html.match(/data-n-a-ts="([^"]+)"/)?.[1];
+    if (!sg || !ts) return null;
+
+    const inner = JSON.stringify([
+      "garturlreq",
+      [
+        ["X", "X", ["X", "X"], null, null, 1, 1, "US:en", null, 1, null, null, null, null, null, 0, 1],
+        "X",
+        "X",
+        1,
+        [1, 1, 1],
+        1,
+        1,
+        null,
+        0,
+        0,
+        null,
+        0,
+      ],
+      articleId,
+      Number(ts),
+      sg,
+    ]);
+    const freq = JSON.stringify([[["Fbv4je", inner, null, "generic"]]]);
+    const batchRes = await fetch(
+      "https://news.google.com/_/DotsSplashUi/data/batchexecute",
+      {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        },
+        body: "f.req=" + encodeURIComponent(freq),
+      }
+    );
+    if (!batchRes.ok) return null;
+    const text = await batchRes.text();
+    const match = text.match(/https?:\/\/[^"\\]+/);
+    if (!match) return null;
+    const verified = isSafePublicHttpUrl(match[0]);
+    return verified ? verified.toString() : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function fetchHtmlWithCharset(url: string): Promise<string | null> {
@@ -358,7 +451,7 @@ export async function GET(req: NextRequest) {
   const summary = (searchParams.get("summary") || "").trim();
   const neteaseId = (searchParams.get("neteaseId") || "").trim();
 
-  const cacheKey = `${category}|${neteaseId}|${url}|${title.slice(0, 40)}`;
+  const cacheKey = `v2|${category}|${neteaseId}|${url}|${title.slice(0, 40)}`;
   const cached = articleCache.get(cacheKey);
   if (cached && Date.now() < cached.expiresAt) {
     return NextResponse.json(cached.payload, {
@@ -371,6 +464,31 @@ export async function GET(req: NextRequest) {
     mode: "summary_fallback",
     paragraphs: summary ? [summary] : [],
     images: [],
+  };
+
+  // Shared helper to unwrap Google News URLs and extract clean body paragraphs
+  const extractReadableFromUrl = async (rawTargetUrl: string) => {
+    const safeTarget = isSafePublicHttpUrl(rawTargetUrl);
+    if (!safeTarget) return null;
+    const isGNews =
+      safeTarget.hostname === "news.google.com" &&
+      safeTarget.pathname.includes("/articles/");
+    const targetUrl = isGNews
+      ? await resolveGoogleNewsUrl(safeTarget.toString())
+      : safeTarget.toString();
+    if (!targetUrl) return null;
+    const html = await fetchHtmlWithCharset(targetUrl);
+    if (!html) return null;
+    const extracted = extractArticleFromHtml(html, targetUrl, title);
+    return extracted.paragraphs.length >= 2 ? extracted : null;
+  };
+
+  const extractFirstAccessibleRelated = async (stories: RelatedStory[]) => {
+    for (const rel of stories.slice(0, 2)) {
+      const hit = await extractReadableFromUrl(rel.url);
+      if (hit) return hit;
+    }
+    return null;
   };
 
   // 1. Music lyrics
@@ -389,85 +507,77 @@ export async function GET(req: NextRequest) {
     const thread = await fetchBlueskyThreadDetail(url);
     if (thread) payload = thread;
   }
-  // 3. Weibo hot search topic -> real news reports explaining why it's trending
+  // 3. Weibo hot search topic -> related news coverage + full article body + AI event digest
   else if (category === "weibo" && title) {
     const related = await fetchRelatedStories(title);
-    let eventDigest = "";
-    if (related.length > 0) {
-      const headlines = related
-        .map((r) => `${r.title}（${r.source}）`)
-        .join("；");
-      const aiMap = await runWorkersAiNumbered(
-        "你是一位严谨的中文新闻编辑。请仅根据提供的相关报道标题，用 1 段 70-120 字的客观简体中文梳理该热搜话题的背景脉络；禁止编造新闻里未出现的人名、数字或结论。保留 [1] 编号。",
-        [`热搜词条：${title}｜相关新闻：${headlines}`],
-        350,
-        0.2
-      );
-      eventDigest = aiMap?.get(1) || "";
-    }
+    const headlines = related
+      .map((r) => `${r.title}（${r.source}）`)
+      .join("；");
+
+    const [aiMap, extractedBody] = await Promise.all([
+      related.length > 0
+        ? runWorkersAiNumbered(
+            "你是一位严谨的中文新闻编辑。请仅根据提供的相关报道标题，用 1 段 70-120 字的客观简体中文梳理该热搜话题的背景脉络；禁止编造新闻里未出现的人名、数字或结论。保留 [1] 编号。",
+            [`热搜词条：${title}｜相关新闻：${headlines}`],
+            350,
+            0.2
+          )
+        : Promise.resolve(null),
+      related.length > 0
+        ? extractFirstAccessibleRelated(related)
+        : Promise.resolve(null),
+    ]);
+
+    const eventDigest = aiMap?.get(1) || "";
     payload = {
       ok: true,
-      mode: "topic_digest",
-      paragraphs: summary ? [summary] : [],
-      images: [],
+      mode: extractedBody ? "full_article" : "topic_digest",
+      paragraphs:
+        extractedBody?.paragraphs ?? (summary ? [summary] : []),
+      images: extractedBody?.images ?? [],
       relatedStories: related,
       eventDigest,
     };
   }
-  // 4. Tech / Economy / Movies / general article URL extraction
+  // 4. Tech / Economy / Movies / general article URL extraction (with Google News unwrap)
   else {
-    const safeUrl = isSafePublicHttpUrl(url);
-    const isGoogleWrapper =
-      safeUrl?.hostname === "news.google.com" &&
-      safeUrl.pathname.includes("/articles/");
-
-    const [html, related] = await Promise.all([
-      safeUrl && !isGoogleWrapper ? fetchHtmlWithCharset(safeUrl.toString()) : Promise.resolve(null),
-      title && (isGoogleWrapper || category === "movies" || category === "economy")
-        ? fetchRelatedStories(title)
-        : Promise.resolve([]),
+    const [primaryExtracted, related] = await Promise.all([
+      url ? extractReadableFromUrl(url) : Promise.resolve(null),
+      title ? fetchRelatedStories(title) : Promise.resolve([]),
     ]);
 
-    if (html) {
-      const extracted = extractArticleFromHtml(html, safeUrl!.toString());
-      if (extracted.paragraphs.length >= 2) {
-        const sample = extracted.paragraphs.slice(0, 3).join(" ");
-        let finalParagraphs = extracted.paragraphs;
-        let originalParagraphs: string[] | undefined;
+    const extracted =
+      primaryExtracted ||
+      (related.length > 0 ? await extractFirstAccessibleRelated(related) : null);
 
-        // Translate foreign-language full text into Chinese cleanly
-        if (!hasChinese(sample)) {
-          const sliceToTranslate = extracted.paragraphs.slice(0, 12);
-          originalParagraphs = sliceToTranslate;
-          finalParagraphs = await translateBatchToChinese(sliceToTranslate);
-        }
+    if (extracted) {
+      const sample = extracted.paragraphs.slice(0, 3).join(" ");
+      let finalParagraphs = extracted.paragraphs;
+      let originalParagraphs: string[] | undefined;
 
-        payload = {
-          ok: true,
-          mode: "full_article",
-          paragraphs: finalParagraphs,
-          originalParagraphs,
-          images: extracted.images,
-          relatedStories: related.length > 0 ? related : undefined,
-          sourceTitle: extracted.title || undefined,
-        };
-      } else if (related.length > 0 || summary) {
-        payload = {
-          ok: true,
-          mode: "topic_digest",
-          paragraphs: summary ? [summary] : [],
-          images: extracted.images,
-          relatedStories: related,
-        };
+      // Translate foreign-language full text into Chinese cleanly
+      if (!hasChinese(sample)) {
+        const sliceToTranslate = extracted.paragraphs.slice(0, 12);
+        originalParagraphs = sliceToTranslate;
+        finalParagraphs = await translateBatchToChinese(sliceToTranslate);
       }
-    } else if (related.length > 0 || title) {
-      const fallbackRelated = related.length > 0 ? related : await fetchRelatedStories(title);
+
+      payload = {
+        ok: true,
+        mode: "full_article",
+        paragraphs: finalParagraphs,
+        originalParagraphs,
+        images: extracted.images,
+        relatedStories: related.length > 0 ? related : undefined,
+        sourceTitle: extracted.title || undefined,
+      };
+    } else if (related.length > 0 || summary) {
       payload = {
         ok: true,
         mode: "topic_digest",
         paragraphs: summary ? [summary] : [],
         images: [],
-        relatedStories: fallbackRelated,
+        relatedStories: related,
       };
     }
   }

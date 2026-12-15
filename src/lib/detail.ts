@@ -4,6 +4,7 @@ import {
 } from "./types";
 
 export const FEED_CACHE_KEY = "daily-news-pulse:feed-cache";
+export const VIEW_STATE_KEY = "daily-news-pulse:view-state";
 
 export function buildArticleDetailHref(
   category: NewsCategoryId,

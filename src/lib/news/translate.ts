@@ -85,6 +85,11 @@ export async function runWorkersAiNumbered(
       }
     }
 
+    if (map.size === 0 && items.length === 1) {
+      const single = rawOutput.replace(/^\s*\[1\]\s*/, "").trim();
+      if (single) map.set(1, single);
+    }
+
     return map.size > 0 ? map : null;
   } catch {
     return null;

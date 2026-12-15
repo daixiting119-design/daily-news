@@ -17,7 +17,11 @@ import {
   X,
 } from "lucide-react";
 import { CATEGORY_LIST } from "@/lib/categories";
-import { buildArticleDetailHref, FEED_CACHE_KEY } from "@/lib/detail";
+import {
+  buildArticleDetailHref,
+  FEED_CACHE_KEY,
+  VIEW_STATE_KEY,
+} from "@/lib/detail";
 import {
   DailyFeedPayload,
   MusicReleaseItem,
@@ -75,6 +79,8 @@ export function NewsDashboard({
   const [audioProgress, setAudioProgress] = useState(0);
   const [audioDuration, setAudioDuration] = useState(240);
 
+  const hydratedRef = useRef(false);
+
   useEffect(() => {
     try {
       const storedTheme = localStorage.getItem(THEME_KEY);
@@ -84,19 +90,70 @@ export function NewsDashboard({
       }
       const storedBm = localStorage.getItem(BOOKMARKS_KEY);
       if (storedBm) setSavedItems(JSON.parse(storedBm));
+
+      // Hydrate live cached feed from sessionStorage if SSR served instant shell
+      if (initialNeedsSync) {
+        const cachedRaw = sessionStorage.getItem(FEED_CACHE_KEY);
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw) as DailyFeedPayload;
+          if (
+            cached?.categories &&
+            cached.date === initialFeed.date &&
+            cached.liveCategoriesCount >= initialFeed.liveCategoriesCount
+          ) {
+            setFeed(cached);
+            setSyncingLive(false);
+          }
+        }
+      }
+
+      // Restore tab, search query, and scroll position when returning from /article
+      const viewRaw = sessionStorage.getItem(VIEW_STATE_KEY);
+      if (viewRaw) {
+        const saved = JSON.parse(viewRaw) as {
+          activeTab?: ActiveTab;
+          searchQuery?: string;
+          scrollY?: number;
+          restorePending?: boolean;
+        };
+        if (saved?.restorePending) {
+          sessionStorage.setItem(
+            VIEW_STATE_KEY,
+            JSON.stringify({ ...saved, restorePending: false })
+          );
+          if (saved.activeTab) setActiveTab(saved.activeTab);
+          if (typeof saved.searchQuery === "string") {
+            setSearchQuery(saved.searchQuery);
+          }
+          const targetY = typeof saved.scrollY === "number" ? saved.scrollY : 0;
+          if (targetY > 0) {
+            const restoreScroll = () =>
+              window.scrollTo({
+                top: targetY,
+                behavior: "instant" as ScrollBehavior,
+              });
+            requestAnimationFrame(() => requestAnimationFrame(restoreScroll));
+            setTimeout(restoreScroll, 90);
+            setTimeout(restoreScroll, 260);
+          }
+        }
+      }
     } catch {
-      // ignore
+      // ignore storage errors
+    } finally {
+      hydratedRef.current = true;
     }
-  }, []);
+  }, [initialFeed.date, initialFeed.liveCategoriesCount, initialNeedsSync]);
 
   // Keep latest feed snapshot in sessionStorage for zero-latency detail page navigation
   useEffect(() => {
+    if (!hydratedRef.current && initialNeedsSync) return;
     try {
       sessionStorage.setItem(FEED_CACHE_KEY, JSON.stringify(feed));
     } catch {
       // ignore quota/private mode errors
     }
-  }, [feed]);
+  }, [feed, initialNeedsSync]);
 
   // Non-blocking background sync of live news when SSR served the instant baseline shell
   useEffect(() => {
@@ -528,8 +585,27 @@ export function NewsDashboard({
     }
   }, [feed.updatedAt]);
 
+  const saveScrollStateForDetail = (e: React.MouseEvent<HTMLDivElement>) => {
+    const link = (e.target as HTMLElement | null)?.closest('a[href^="/article"]');
+    if (!link) return;
+    try {
+      sessionStorage.setItem(FEED_CACHE_KEY, JSON.stringify(feed));
+      sessionStorage.setItem(
+        VIEW_STATE_KEY,
+        JSON.stringify({
+          activeTab,
+          searchQuery,
+          scrollY: window.scrollY,
+          restorePending: true,
+        })
+      );
+    } catch {
+      // ignore
+    }
+  };
+
   return (
-    <div className="min-h-screen pb-24">
+    <div className="min-h-screen pb-24" onClickCapture={saveScrollStateForDetail}>
       {/* Hidden shared HTML5 Audio Element */}
       <audio
         ref={audioRef}
