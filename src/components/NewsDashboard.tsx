@@ -61,12 +61,16 @@ export function NewsDashboard({
   const [savedItems, setSavedItems] = useState<SavedBookmark[]>([]);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  // Persistent inline HTML5 Audio Player state
+  // Persistent inline Audio + YouTube Full-Song Player state
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [currentTrack, setCurrentTrack] = useState<MusicReleaseItem | null>(null);
+  const [loadingMusicId, setLoadingMusicId] = useState<string | null>(null);
+  const [playerMode, setPlayerMode] = useState<"audio" | "youtube">("audio");
+  const [youtubeVideoId, setYoutubeVideoId] = useState<string | null>(null);
+  const [playerSourceLabel, setPlayerSourceLabel] = useState<string>("网易云音乐 · 完整版");
   const [isPlaying, setIsPlaying] = useState(false);
   const [audioProgress, setAudioProgress] = useState(0);
-  const [audioDuration, setAudioDuration] = useState(30);
+  const [audioDuration, setAudioDuration] = useState(240);
 
   useEffect(() => {
     try {
@@ -236,137 +240,100 @@ export function NewsDashboard({
     };
   }, [feed.categories.global.items, translatedGlobal]);
 
-  // Client-side CORS hydration for Apple/iTunes audio previews (in case edge IP is throttled)
-  const [clientPreviews, setClientPreviews] = useState<
-    Record<string, { previewUrl: string; trackName?: string }>
-  >({});
+  const formatMmSs = (sec: number) => {
+    const safe = Math.max(0, Math.floor(sec));
+    const m = Math.floor(safe / 60);
+    const s = safe % 60;
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  };
 
-  useEffect(() => {
-    const missing = feed.categories.music.items.filter(
-      (m) => !m.previewUrl && !clientPreviews[m.id]
-    );
-    if (missing.length === 0) return;
-
-    let cancelled = false;
-    (async () => {
-      const ids = missing
-        .map((m) => m.id.match(/^music-am-(\d+)$/)?.[1])
-        .filter((id): id is string => Boolean(id));
-      if (ids.length === 0) return;
-
-      const resolved: Record<
-        string,
-        { previewUrl: string; trackName?: string }
-      > = {};
-
-      for (const country of ["cn", "hk", "tw"]) {
-        const remainingIds = ids.filter((id) => !resolved[`music-am-${id}`]);
-        if (remainingIds.length === 0) break;
-        try {
-          const res = await fetch(
-            `https://itunes.apple.com/lookup?id=${remainingIds.join(",")}&entity=song&country=${country}`
-          );
-          if (!res.ok) continue;
-          const data = (await res.json()) as {
-            results?: Array<{
-              wrapperType?: string;
-              trackId?: number;
-              collectionId?: number;
-              trackName?: string;
-              previewUrl?: string;
-            }>;
-          };
-          for (const r of data.results ?? []) {
-            if (r.wrapperType !== "track" || !r.previewUrl) continue;
-            if (r.trackId && !resolved[`music-am-${r.trackId}`]) {
-              resolved[`music-am-${r.trackId}`] = {
-                previewUrl: r.previewUrl,
-                trackName: r.trackName,
-              };
-            }
-            if (r.collectionId && !resolved[`music-am-${r.collectionId}`]) {
-              resolved[`music-am-${r.collectionId}`] = {
-                previewUrl: r.previewUrl,
-                trackName: r.trackName,
-              };
-            }
-          }
-        } catch {
-          // ignore
-        }
-      }
-
-      if (!cancelled && Object.keys(resolved).length > 0) {
-        setClientPreviews((prev) => ({ ...prev, ...resolved }));
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [feed.categories.music.items, clientPreviews]);
-
-  const handlePlayTrack = async (item: MusicReleaseItem) => {
-    if (!audioRef.current) return;
+  const handlePlayTrack = async (
+    item: MusicReleaseItem,
+    prefer: "netease" | "youtube" = "netease"
+  ) => {
     const audio = audioRef.current;
 
-    if (currentTrack?.id === item.id) {
-      if (isPlaying) {
-        audio.pause();
-        setIsPlaying(false);
-      } else {
-        audio.play().catch(() => showToast("音频播放失败，请点击重试"));
-        setIsPlaying(true);
-      }
-      return;
-    }
-
-    let playUrl = item.previewUrl || clientPreviews[item.id]?.previewUrl;
-    let trackName =
-      item.previewTrackName || clientPreviews[item.id]?.trackName;
-
-    // On-demand fallback search directly from browser if still missing
-    if (!playUrl) {
-      try {
-        const cleanTitle = item.title.replace(/[《》]/g, "");
-        for (const country of ["hk", "tw", "cn"]) {
-          const res = await fetch(
-            `https://itunes.apple.com/search?term=${encodeURIComponent(`${item.artist} ${cleanTitle}`)}&country=${country}&media=music&entity=song&limit=1`
-          );
-          if (!res.ok) continue;
-          const j = (await res.json()) as {
-            results?: Array<{ previewUrl?: string; trackName?: string }>;
-          };
-          if (j.results?.[0]?.previewUrl) {
-            playUrl = j.results[0].previewUrl;
-            trackName = j.results[0].trackName ?? cleanTitle;
-            setClientPreviews((prev) => ({
-              ...prev,
-              [item.id]: { previewUrl: playUrl!, trackName },
-            }));
-            break;
-          }
+    // Toggle play/pause if clicking same track in same mode
+    if (
+      currentTrack?.id === item.id &&
+      ((prefer === "netease" && playerMode === "audio") ||
+        (prefer === "youtube" && playerMode === "youtube"))
+    ) {
+      if (playerMode === "audio" && audio) {
+        if (isPlaying) {
+          audio.pause();
+          setIsPlaying(false);
+        } else {
+          audio.play().catch(() => showToast("音频播放失败，可点击 YT 切换 YouTube 播放"));
+          setIsPlaying(true);
         }
-      } catch {
-        // ignore
       }
-    }
-
-    if (!playUrl) {
-      showToast("该曲目暂无官方试听片段，可点击右上角去 Apple Music 收听");
       return;
     }
 
-    setCurrentTrack({ ...item, previewUrl: playUrl, previewTrackName: trackName });
-    setAudioProgress(0);
-    audio.src = playUrl;
-    audio
-      .play()
-      .then(() => setIsPlaying(true))
-      .catch(() => {
-        setIsPlaying(false);
-        showToast("浏览器拦截了播放，请再次点击播放按钮");
+    setLoadingMusicId(item.id);
+    try {
+      const cleanTitle = item.title.replace(/[《》]/g, "");
+      const query = `${item.artist} ${cleanTitle}`.trim();
+      const params = new URLSearchParams({
+        q: query,
+        prefer,
       });
+      if (item.neteaseId) params.set("id", item.neteaseId);
+
+      const res = await fetch(`/api/music/play?${params.toString()}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        showToast("暂未获取到该曲目完整播放源，可点击右上角去原平台听");
+        return;
+      }
+
+      const data = (await res.json()) as {
+        mode: "audio" | "youtube";
+        url?: string;
+        videoId?: string;
+        durationSec?: number;
+        source?: string;
+      };
+
+      if (data.mode === "audio" && data.url && audio) {
+        setYoutubeVideoId(null);
+        setPlayerMode("audio");
+        setPlayerSourceLabel(data.source || "网易云音乐 · 完整版");
+        setCurrentTrack(item);
+        setAudioProgress(0);
+        if (data.durationSec && data.durationSec > 0) {
+          setAudioDuration(data.durationSec);
+        } else if (item.durationSec) {
+          setAudioDuration(item.durationSec);
+        }
+        audio.src = data.url;
+        audio
+          .play()
+          .then(() => setIsPlaying(true))
+          .catch(() => {
+            setIsPlaying(false);
+            showToast("音频加载受限，可点击 YT 按钮用 YouTube 播放完整版");
+          });
+      } else if (data.mode === "youtube" && data.videoId) {
+        if (audio) {
+          audio.pause();
+          audio.currentTime = 0;
+        }
+        setPlayerMode("youtube");
+        setYoutubeVideoId(data.videoId);
+        setPlayerSourceLabel(data.source || "YouTube · 完整版");
+        setCurrentTrack(item);
+        setIsPlaying(true);
+      } else {
+        showToast("未找到可播放的完整音源");
+      }
+    } catch {
+      showToast("获取完整播放源失败，请稍后重试");
+    } finally {
+      setLoadingMusicId(null);
+    }
   };
 
   const stopAudio = () => {
@@ -375,6 +342,7 @@ export function NewsDashboard({
       audioRef.current.currentTime = 0;
     }
     setIsPlaying(false);
+    setYoutubeVideoId(null);
     setCurrentTrack(null);
     setAudioProgress(0);
   };
@@ -468,23 +436,13 @@ export function NewsDashboard({
   }, [feed.categories.economy.items, q]);
 
   const filteredMusic = useMemo(() => {
-    const merged = feed.categories.music.items.map((item) => {
-      const hydrated = clientPreviews[item.id];
-      return hydrated && !item.previewUrl
-        ? {
-            ...item,
-            previewUrl: hydrated.previewUrl,
-            previewTrackName: item.previewTrackName ?? hydrated.trackName,
-          }
-        : item;
-    });
-    if (!q) return merged;
-    return merged.filter((i) =>
-      `${i.title} ${i.artist} ${i.releaseType} ${i.genre}`
+    if (!q) return feed.categories.music.items;
+    return feed.categories.music.items.filter((i) =>
+      `${i.title} ${i.artist} ${i.albumName ?? ""} ${i.releaseType} ${i.genre}`
         .toLowerCase()
         .includes(q)
     );
-  }, [feed.categories.music.items, clientPreviews, q]);
+  }, [feed.categories.music.items, q]);
 
   const filteredMovies = useMemo(() => {
     if (!q) return feed.categories.movies;
@@ -546,7 +504,7 @@ export function NewsDashboard({
         }}
         onError={() => {
           setIsPlaying(false);
-          showToast("当前曲目试听地址暂时不可用");
+          showToast("音频加载失败，可点击 YT 按钮切换 YouTube 完整版");
         }}
       />
 
@@ -761,6 +719,7 @@ export function NewsDashboard({
               fetchedFrom={feed.categories.music.fetchedFrom}
               compact
               playingId={currentTrack?.id ?? null}
+              loadingId={loadingMusicId}
               isPlaying={isPlaying}
               onPlayTrack={handlePlayTrack}
               bookmarks={bookmarkIds}
@@ -839,6 +798,7 @@ export function NewsDashboard({
             sourceStatus={feed.categories.music.sourceStatus}
             fetchedFrom={feed.categories.music.fetchedFrom}
             playingId={currentTrack?.id ?? null}
+            loadingId={loadingMusicId}
             isPlaying={isPlaying}
             onPlayTrack={handlePlayTrack}
             bookmarks={bookmarkIds}
@@ -956,13 +916,13 @@ export function NewsDashboard({
         </p>
       </footer>
 
-      {/* Persistent Bottom Mini Audio Player Bar */}
-      {currentTrack && (
+      {/* Persistent Bottom Full-Song Player Bar (NetEase MP3 or YouTube Embed) */}
+      {currentTrack && playerMode === "audio" && (
         <div className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 bg-white/95 px-4 py-2.5 shadow-lg backdrop-blur-md dark:border-slate-800 dark:bg-[#111622]/95">
           <div className="mx-auto flex max-w-7xl items-center gap-4">
             <button
               type="button"
-              onClick={() => handlePlayTrack(currentTrack)}
+              onClick={() => handlePlayTrack(currentTrack, "netease")}
               className="flex h-9 w-9 shrink-0 items-center justify-center bg-[#c8102e] text-white transition-colors hover:bg-[#a00d25]"
               aria-label={isPlaying ? "暂停" : "播放"}
             >
@@ -992,16 +952,19 @@ export function NewsDashboard({
                     <span className="ml-2 font-normal text-slate-500">
                       {currentTrack.artist}
                     </span>
+                    <span className="ml-2 hidden text-[10px] font-medium text-emerald-700 dark:text-emerald-400 sm:inline">
+                      [{playerSourceLabel}]
+                    </span>
                   </p>
                   <span className="shrink-0 font-mono text-[11px] text-slate-400">
-                    {Math.floor(audioProgress)}s / {Math.floor(audioDuration)}s
+                    {formatMmSs(audioProgress)} / {formatMmSs(audioDuration)}
                   </span>
                 </div>
                 <input
                   type="range"
                   min={0}
-                  max={audioDuration || 30}
-                  step={0.5}
+                  max={audioDuration || 240}
+                  step={1}
                   value={audioProgress}
                   onChange={(e) => {
                     const next = Number(e.target.value);
@@ -1018,12 +981,50 @@ export function NewsDashboard({
 
             <button
               type="button"
+              onClick={() => handlePlayTrack(currentTrack, "youtube")}
+              className="hidden shrink-0 border border-slate-300 px-2 py-1 text-[11px] font-medium text-slate-600 hover:border-[#c8102e] hover:text-[#c8102e] dark:border-slate-700 dark:text-slate-300 sm:inline-block"
+            >
+              切到 YouTube
+            </button>
+
+            <button
+              type="button"
               onClick={stopAudio}
               className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
               aria-label="关闭播放器"
             >
               <X className="h-4 w-4" />
             </button>
+          </div>
+        </div>
+      )}
+
+      {currentTrack && playerMode === "youtube" && youtubeVideoId && (
+        <div className="fixed bottom-3 right-3 z-40 w-[330px] max-w-[calc(100vw-24px)] overflow-hidden border border-slate-300 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#111622]">
+          <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2 text-xs dark:border-slate-800">
+            <div className="min-w-0">
+              <p className="truncate font-bold text-slate-950 dark:text-white">
+                {currentTrack.title} · {currentTrack.artist}
+              </p>
+              <p className="text-[10px] text-[#c8102e]">{playerSourceLabel}</p>
+            </div>
+            <button
+              type="button"
+              onClick={stopAudio}
+              className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              aria-label="关闭 YouTube 播放器"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="aspect-video w-full bg-black">
+            <iframe
+              className="h-full w-full"
+              src={`https://www.youtube.com/embed/${youtubeVideoId}?autoplay=1`}
+              title={`${currentTrack.artist} - ${currentTrack.title}`}
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allowFullScreen
+            />
           </div>
         </div>
       )}

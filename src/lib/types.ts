@@ -78,14 +78,17 @@ export interface EconomyPolicyItem {
 
 export interface MusicReleaseItem {
   id: string;
+  neteaseId?: string;
+  youtubeVideoId?: string;
   title: string;
   artist: string;
+  albumName?: string;
   releaseType: "新专辑" | "新单曲" | "EP";
   summary: string;
   genre: string;
   coverUrl?: string;
   previewUrl?: string;
-  previewTrackName?: string;
+  durationSec?: number;
   releaseDate: string;
   source: string;
   url: string;

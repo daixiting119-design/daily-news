@@ -32,9 +32,9 @@ export const CATEGORY_LIST: CategoryMeta[] = [
   {
     id: "music",
     name: "音乐新声",
-    shortName: "音乐 · 在线试听",
-    subtitle: "仅收录每日新发布专辑与新单曲，支持页面内直接播放试听",
-    ruleBadge: "新专新歌 · 可试听",
+    shortName: "音乐 · 完整版",
+    subtitle: "仅收录每日新发布专辑与新单曲，接入网易云与 YouTube 支持完整播放",
+    ruleBadge: "新专新歌 · 完整播放",
   },
   {
     id: "movies",

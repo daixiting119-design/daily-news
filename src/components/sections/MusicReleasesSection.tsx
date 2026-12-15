@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { ArrowUpRight, Bookmark, Music2, Pause, Play, Volume2 } from "lucide-react";
+import { ArrowUpRight, Bookmark, Music2, Pause, Play, Volume2, Youtube } from "lucide-react";
 import { MusicReleaseItem, SourceStatus } from "@/lib/types";
 import { SectionHeader } from "./SectionHeader";
 
@@ -11,8 +11,9 @@ interface Props {
   fetchedFrom: string;
   compact?: boolean;
   playingId: string | null;
+  loadingId: string | null;
   isPlaying: boolean;
-  onPlayTrack: (item: MusicReleaseItem) => void;
+  onPlayTrack: (item: MusicReleaseItem, prefer?: "netease" | "youtube") => void;
   bookmarks: Set<string>;
   onToggleBookmark: (entry: {
     id: string;
@@ -24,12 +25,20 @@ interface Props {
   onViewAll?: () => void;
 }
 
+function formatDuration(sec?: number): string {
+  if (!sec || sec <= 0) return "";
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
 export function MusicReleasesSection({
   items,
   sourceStatus,
   fetchedFrom,
   compact = false,
   playingId,
+  loadingId,
   isPlaying,
   onPlayTrack,
   bookmarks,
@@ -42,8 +51,8 @@ export function MusicReleasesSection({
     <section>
       <SectionHeader
         title="音乐新声"
-        ruleBadge="仅新专辑 / 新单曲 · 支持直接听歌"
-        subtitle="每日新发专辑、EP 与单曲纯净榜单，屏蔽演唱会/综艺/八卦，点击封面或播放键即可在线试听"
+        ruleBadge="网易云 / YouTube · 完整歌曲"
+        subtitle="仅收录每日新发专辑与单曲，支持在页面内直接播放完整歌曲（网易云直连或 YouTube 完整版）"
         sourceStatus={sourceStatus}
         fetchedFrom={fetchedFrom}
         onViewAll={compact ? onViewAll : undefined}
@@ -58,8 +67,9 @@ export function MusicReleasesSection({
           {displayItems.map((item) => {
             const saved = bookmarks.has(item.id);
             const isCurrent = playingId === item.id;
+            const isLoading = loadingId === item.id;
             const activePlaying = isCurrent && isPlaying;
-            const hasPreview = Boolean(item.previewUrl);
+            const durationStr = formatDuration(item.durationSec);
 
             return (
               <article
@@ -73,13 +83,9 @@ export function MusicReleasesSection({
                 {/* Cover + Play overlay */}
                 <button
                   type="button"
-                  onClick={() => onPlayTrack(item)}
+                  onClick={() => onPlayTrack(item, "netease")}
                   className="relative h-16 w-16 shrink-0 overflow-hidden bg-slate-900"
-                  title={
-                    activePlaying
-                      ? "暂停试听"
-                      : "点击直接试听（30秒片段）"
-                  }
+                  title={activePlaying ? "暂停播放" : "播放完整歌曲"}
                 >
                   {item.coverUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -97,7 +103,7 @@ export function MusicReleasesSection({
 
                   <span
                     className={`absolute inset-0 flex items-center justify-center transition-opacity ${
-                      activePlaying
+                      activePlaying || isLoading
                         ? "bg-black/45 opacity-100"
                         : "bg-black/35 opacity-80 group-hover:opacity-100"
                     }`}
@@ -116,6 +122,11 @@ export function MusicReleasesSection({
                     <span className="bg-slate-900 px-1.5 py-0.5 font-semibold text-white dark:bg-slate-200 dark:text-slate-950">
                       {item.releaseType}
                     </span>
+                    {durationStr && (
+                      <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                        {durationStr}
+                      </span>
+                    )}
                     <span className="truncate text-slate-400">
                       {item.releaseDate}
                     </span>
@@ -129,28 +140,42 @@ export function MusicReleasesSection({
                   </p>
                   <p className="truncate text-xs text-slate-500 dark:text-slate-400">
                     {item.artist}
-                    {item.previewTrackName && item.releaseType === "新专辑"
-                      ? ` · 试听：${item.previewTrackName}`
+                    {item.albumName && item.albumName !== item.title.replace(/[《》]/g, "")
+                      ? ` · 《${item.albumName}》`
                       : ""}
                   </p>
 
-                  <div className="mt-2 flex items-center justify-between text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => onPlayTrack(item)}
-                      className={`inline-flex items-center gap-1 font-semibold ${
-                        activePlaying
-                          ? "text-[#c8102e] dark:text-red-400"
-                          : "text-slate-700 hover:text-[#c8102e] dark:text-slate-300"
-                      }`}
-                    >
-                      <Volume2 className="h-3.5 w-3.5" />
-                      {activePlaying
-                        ? "正在播放"
-                        : hasPreview
-                          ? "立即试听"
-                          : "加载试听"}
-                    </button>
+                  <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onPlayTrack(item, "netease")}
+                        disabled={isLoading}
+                        className={`inline-flex items-center gap-1 font-semibold ${
+                          activePlaying
+                            ? "text-[#c8102e] dark:text-red-400"
+                            : "text-slate-700 hover:text-[#c8102e] dark:text-slate-300"
+                        }`}
+                      >
+                        <Volume2 className="h-3.5 w-3.5" />
+                        {isLoading
+                          ? "加载中..."
+                          : activePlaying
+                            ? "正在播放"
+                            : "听完整版"}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onPlayTrack(item, "youtube")}
+                        disabled={isLoading}
+                        title="用 YouTube 播放完整版"
+                        className="inline-flex items-center gap-0.5 border border-slate-200 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 transition-colors hover:border-[#c8102e] hover:text-[#c8102e] dark:border-slate-700 dark:text-slate-400"
+                      >
+                        <Youtube className="h-3 w-3" />
+                        YT
+                      </button>
+                    </div>
 
                     <div className="flex items-center gap-1.5">
                       <a
@@ -158,7 +183,7 @@ export function MusicReleasesSection({
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-slate-400 hover:text-[#c8102e]"
-                        title="在 Apple Music 打开完整版"
+                        title="在原平台打开"
                       >
                         <ArrowUpRight className="h-3.5 w-3.5" />
                       </a>

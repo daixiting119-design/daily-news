@@ -492,7 +492,22 @@ export async function fetchEconomyPolicyNews(todayIso: string): Promise<{
   };
 }
 
-// 4. 音乐资讯（只保留每日新专辑/新歌曲；试听音频由浏览器端直连 Apple 接口补全，避免服务端边缘限流拖慢首屏）
+// 4. 音乐资讯（只保留每日新专辑/新歌曲，接入网易云新歌榜 & 推荐新歌，支持完整歌曲播放）
+interface NeteaseTrack {
+  id: number;
+  name: string;
+  duration?: number;
+  fee?: number;
+  artists?: Array<{ name?: string }>;
+  album?: {
+    id?: number;
+    name?: string;
+    picUrl?: string;
+    publishTime?: number;
+    size?: number;
+  };
+}
+
 export async function fetchMusicNewReleases(
   todayDate: string,
   year = todayDate.slice(0, 4)
@@ -501,9 +516,116 @@ export async function fetchMusicNewReleases(
   sourceStatus: SourceStatus;
   fetchedFrom: string;
 }> {
+  const neteaseHeaders = {
+    Referer: "https://music.163.com/",
+    Accept: "application/json, text/plain, */*",
+  };
+
   const collected: MusicReleaseItem[] = [];
 
-  const [cnAlbumsRes, hkSongsRes, twAlbumsRes] = await Promise.all([
+  // Primary: NetEase Cloud Music New Songs Chart (3779629) & Personalized New Songs
+  const [chartRes, newsongRes] = await Promise.all([
+    fetchWithTimeout(
+      "https://music.163.com/api/playlist/detail?id=3779629",
+      2500,
+      neteaseHeaders
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null),
+    fetchWithTimeout(
+      "https://music.163.com/api/personalized/newsong?limit=15",
+      2500,
+      neteaseHeaders
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null),
+  ]);
+
+  const rawTracks: NeteaseTrack[] = [];
+
+  if (Array.isArray(chartRes?.result?.tracks)) {
+    rawTracks.push(...(chartRes.result.tracks as NeteaseTrack[]).slice(0, 25));
+  }
+  if (Array.isArray(newsongRes?.result)) {
+    for (const item of newsongRes.result as Array<{ song?: NeteaseTrack }>) {
+      if (item?.song?.id) rawTracks.push(item.song);
+    }
+  }
+
+  // Prefer recent tracks (sorted by album publishTime descending, keeping free/playable tracks first)
+  const seen163 = new Set<number>();
+  const uniqueTracks = rawTracks
+    .filter((t) => {
+      if (!t?.id || !t?.name || seen163.has(t.id)) return false;
+      seen163.add(t.id);
+      return true;
+    })
+    .sort((a, b) => {
+      // Fee 0 or 8 are generally full-playable on NetEase web; fee 1 is VIP-only
+      const aVip = a.fee === 1 ? 1 : 0;
+      const bVip = b.fee === 1 ? 1 : 0;
+      if (aVip !== bVip) return aVip - bVip;
+      return (b.album?.publishTime ?? 0) - (a.album?.publishTime ?? 0);
+    });
+
+  for (const t of uniqueTracks.slice(0, 9)) {
+    const artist =
+      t.artists
+        ?.map((a) => a.name)
+        .filter(Boolean)
+        .slice(0, 2)
+        .join(" / ") || "未知音乐人";
+    const albumName = t.album?.name?.trim();
+    const isAlbumFocus =
+      Boolean(t.album?.size && t.album.size >= 4 && albumName && albumName !== t.name);
+    const releaseType: MusicReleaseItem["releaseType"] = /\bep\b/i.test(
+      `${t.name} ${albumName ?? ""}`
+    )
+      ? "EP"
+      : isAlbumFocus
+        ? "新专辑"
+        : "新单曲";
+
+    const pubMs = t.album?.publishTime;
+    const releaseDate =
+      pubMs && pubMs > 946684800000
+        ? new Date(pubMs).toISOString().slice(0, 10)
+        : todayDate;
+
+    const coverUrl = t.album?.picUrl
+      ? `${t.album.picUrl.replace(/^http:\/\//, "https://")}?param=300y300`
+      : undefined;
+
+    const durationSec = t.duration ? Math.round(t.duration / 1000) : undefined;
+
+    collected.push({
+      id: `music-163-${t.id}`,
+      neteaseId: String(t.id),
+      title: `《${t.name}》`,
+      artist,
+      albumName: albumName || undefined,
+      releaseType,
+      summary: `${artist} 发行的${releaseType}，收录于专辑《${albumName || t.name}》（${releaseDate}），支持播放完整版。`,
+      genre: "网易云新歌",
+      coverUrl,
+      durationSec,
+      releaseDate,
+      source: "网易云新歌榜",
+      url: `https://music.163.com/#/song?id=${t.id}`,
+      isLive: true,
+    });
+  }
+
+  if (collected.length >= 3) {
+    return {
+      items: collected.slice(0, 9),
+      sourceStatus: "live",
+      fetchedFrom: "网易云音乐新歌榜（支持完整播放 / YouTube 备选）",
+    };
+  }
+
+  // Secondary: Apple Music RSS if NetEase was unreachable
+  const [cnAlbumsRes, hkSongsRes] = await Promise.all([
     fetchWithTimeout(
       "https://rss.marketingtools.apple.com/api/v2/cn/music/most-played/25/albums.json",
       2200
@@ -512,12 +634,6 @@ export async function fetchMusicNewReleases(
       .catch(() => null),
     fetchWithTimeout(
       "https://rss.marketingtools.apple.com/api/v2/hk/music/most-played/25/songs.json",
-      2200
-    )
-      .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null),
-    fetchWithTimeout(
-      "https://rss.marketingtools.apple.com/api/v2/tw/music/most-played/25/albums.json",
       2200
     )
       .then((r) => (r.ok ? r.json() : null))
@@ -533,39 +649,21 @@ export async function fetchMusicNewReleases(
       payload as { feed?: { results?: Array<Record<string, unknown>> } }
     )?.feed?.results;
     if (!Array.isArray(results)) return;
-
-    const currentYearOnly = results.filter((x) =>
+    const pool = results.filter((x) =>
       String(x.releaseDate ?? "").startsWith(year)
     );
-    const pool = currentYearOnly.length > 0 ? currentYearOnly : results;
-
-    const sorted = [...pool].sort((a, b) =>
-      String(b.releaseDate ?? "").localeCompare(String(a.releaseDate ?? ""))
-    );
-
-    for (const item of sorted.slice(0, 5)) {
+    const list = (pool.length > 0 ? pool : results).slice(0, 5);
+    for (const item of list) {
       const name = String(item.name ?? "").trim();
       const artist = String(item.artistName ?? "未知音乐人").trim();
       if (!name) continue;
-      const isEp = /\bep\b|- ep/i.test(name);
-      const releaseType: MusicReleaseItem["releaseType"] = isEp
-        ? "EP"
-        : defaultType;
-      const genres = Array.isArray(item.genres)
-        ? (item.genres as Array<{ name?: string }>)
-            .map((g) => g.name)
-            .filter(Boolean)
-            .slice(0, 2)
-            .join(" / ")
-        : "流行音乐";
-
       collected.push({
         id: `music-am-${item.id ?? name}`,
         title: `《${name}》`,
         artist,
-        releaseType,
-        summary: `${artist} 发行的${releaseType}《${name}》，发行日期 ${String(item.releaseDate ?? todayDate)}，支持直接试听。`,
-        genre: genres || "流行",
+        releaseType: /\bep\b/i.test(name) ? "EP" : defaultType,
+        summary: `${artist} 发行的${defaultType}《${name}》，点击可通过 YouTube 播放完整版。`,
+        genre: "新歌新碟",
         coverUrl:
           typeof item.artworkUrl100 === "string"
             ? item.artworkUrl100.replace("100x100bb", "300x300bb")
@@ -578,26 +676,21 @@ export async function fetchMusicNewReleases(
     }
   };
 
-  parseAppleList(cnAlbumsRes, "新专辑", "Apple Music 中国区");
-  parseAppleList(hkSongsRes, "新单曲", "Apple Music 港台新歌");
-  parseAppleList(twAlbumsRes, "新专辑", "Apple Music 华语新碟");
+  parseAppleList(cnAlbumsRes, "新专辑", "Apple Music");
+  parseAppleList(hkSongsRes, "新单曲", "Apple Music");
 
-  const deduped = dedupeByTitle(collected)
-    .sort((a, b) => b.releaseDate.localeCompare(a.releaseDate))
-    .slice(0, 9);
-
-  if (deduped.length >= 3) {
+  if (collected.length >= 3) {
     return {
-      items: deduped,
+      items: dedupeByTitle(collected).slice(0, 9),
       sourceStatus: "live",
-      fetchedFrom: "Apple Music 新歌新碟榜（支持在线试听）",
+      fetchedFrom: "新歌新碟榜（支持 YouTube 完整播放）",
     };
   }
 
   return {
     items: getFallbackMusicReleases(todayDate),
     sourceStatus: "fallback",
-    fetchedFrom: "每日新专辑 / 新单曲精选源",
+    fetchedFrom: "网易云新歌精选源",
   };
 }
 
