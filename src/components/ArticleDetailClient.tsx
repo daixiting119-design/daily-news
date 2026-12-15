@@ -729,6 +729,35 @@ export function ArticleDetailClient({
           </section>
         )}
 
+        {movieItem && movieItem.posterUrl && !brokenImages[movieItem.posterUrl] && (
+          <section className="mt-6 flex flex-col gap-5 border border-slate-200 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-[#111622] sm:flex-row sm:items-start">
+            <div className="w-32 shrink-0 overflow-hidden border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-900">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={`/api/image?url=${encodeURIComponent(movieItem.posterUrl)}&ref=${encodeURIComponent("https://movie.douban.com/")}`}
+                alt={`${movieItem.title} 海报`}
+                className="aspect-[2/3] w-full object-cover"
+                onError={() =>
+                  setBrokenImages((prev) => ({
+                    ...prev,
+                    [movieItem.posterUrl!]: true,
+                  }))
+                }
+              />
+            </div>
+            <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
+              <p className="text-sm font-bold text-slate-950 dark:text-white">
+                豆瓣评分 {movieItem.doubanScore.toFixed(1)} · {movieItem.mediaType}
+              </p>
+              <p>上映/播出：{movieItem.releaseMonth}</p>
+              <p>主创 / 类型：{movieItem.directorOrStudio}（{movieItem.genres.join(" / ")}）</p>
+              <p className="pt-1 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+                {movieItem.summary}
+              </p>
+            </div>
+          </section>
+        )}
+
         {weiboItem && articleData?.eventDigest && (
           <section className="mt-6 border-l-2 border-[#c8102e] bg-slate-50 px-4 py-3.5 dark:bg-slate-900/70">
             <h2 className="text-xs font-bold tracking-wider text-[#c8102e] uppercase dark:text-red-400">

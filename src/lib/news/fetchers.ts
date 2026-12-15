@@ -1093,30 +1093,81 @@ interface DoubanSubject {
   episodes_info?: string;
 }
 
+async function fetchDoubanRexxarCollection(
+  collectionSlug: string,
+  year: string
+): Promise<DoubanSubject[]> {
+  try {
+    const res = await fetchWithTimeout(
+      `https://m.douban.com/rexxar/api/v2/subject_collection/${collectionSlug}/items?start=0&count=24`,
+      2400,
+      { Referer: "https://m.douban.com/" }
+    );
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      subject_collection_items?: Array<{
+        id?: string;
+        title?: string;
+        year?: string;
+        card_subtitle?: string;
+        url?: string;
+        cover?: { url?: string };
+        rating?: { value?: number };
+        directors?: string[];
+      }>;
+    };
+    const out: DoubanSubject[] = [];
+    for (const item of json.subject_collection_items ?? []) {
+      const rateVal = item?.rating?.value ?? 0;
+      const itemYear = String(item?.year || item?.card_subtitle || "");
+      if (!item?.id || !item?.title || rateVal <= 0) continue;
+      if (itemYear && !itemYear.includes(year)) continue;
+      out.push({
+        id: String(item.id),
+        title: item.title,
+        rate: rateVal.toFixed(1),
+        url: item.url || `https://movie.douban.com/subject/${item.id}/`,
+        cover: item.cover?.url,
+        is_new: true,
+        directors: Array.isArray(item.directors)
+          ? item.directors
+          : item.card_subtitle
+            ? [item.card_subtitle.split("/").slice(0, 2).join(" / ").trim()]
+            : undefined,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 async function fetchDoubanCurrentReleases(
   type: "movie" | "tv",
   searchTag: string,
   newSearchTag: string,
   mediaType: MediaSubType,
   year: string,
-  monthSlug: string
+  monthSlug: string,
+  rexxarCollection: string
 ): Promise<MovieMediaItem[]> {
   const headers = {
     Referer: "https://movie.douban.com/",
     Accept: "application/json, text/plain, */*",
   };
 
-  // Fetch BOTH "newest release date" endpoints (NO sort=rank all-time historical queries!)
+  // Fetch BOTH "newest release date" endpoints + m.douban.com Rexxar collection (resilient on CF edge IPs)
   const timeUrl = `https://movie.douban.com/j/search_subjects?type=${type}&tag=${encodeURIComponent(searchTag)}&sort=time&page_limit=24&page_start=0`;
   const yearNewUrl = `https://movie.douban.com/j/new_search_subjects?sort=R&range=1,10&tags=${encodeURIComponent(newSearchTag)}&start=0&year_range=${year},${year}`;
 
-  const [timeRes, yearNewRes] = await Promise.all([
+  const [timeRes, yearNewRes, rexxarSubjects] = await Promise.all([
     fetchWithTimeout(timeUrl, 2400, headers)
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
     fetchWithTimeout(yearNewUrl, 2400, headers)
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
+    fetchDoubanRexxarCollection(rexxarCollection, year),
   ]);
 
   const timeSubjects: DoubanSubject[] = Array.isArray(timeRes?.subjects)
@@ -1126,10 +1177,11 @@ async function fetchDoubanCurrentReleases(
     ? yearNewRes.data
     : [];
 
-  // Prioritize explicitly flagged `is_new === true` items first, then current-year `sort=R` newest releases
+  // Prioritize explicitly flagged `is_new === true` items first, then current-year `sort=R` & Rexxar collections
   const onlyNewFromTime = timeSubjects.filter((s) => s.is_new === true);
   const candidatePool = [
     ...onlyNewFromTime,
+    ...rexxarSubjects,
     ...yearNewSubjects.slice(0, 14),
     ...(onlyNewFromTime.length === 0 ? timeSubjects.slice(0, 10) : []),
   ];
@@ -1184,9 +1236,9 @@ export async function fetchMoviesDoubanTop5(
   fetchedFrom: string;
 }> {
   const [liveMovies, liveTv, liveAnime] = await Promise.all([
-    fetchDoubanCurrentReleases("movie", "最新", "电影", "电影", year, monthSlug),
-    fetchDoubanCurrentReleases("tv", "热门", "电视剧", "电视剧", year, monthSlug),
-    fetchDoubanCurrentReleases("tv", "日本动画", "动画", "动漫", year, monthSlug),
+    fetchDoubanCurrentReleases("movie", "最新", "电影", "电影", year, monthSlug, "movie_showing"),
+    fetchDoubanCurrentReleases("tv", "热门", "电视剧", "电视剧", year, monthSlug, "tv_hot"),
+    fetchDoubanCurrentReleases("tv", "日本动画", "动画", "动漫", year, monthSlug, "tv_animation"),
   ]);
 
   const fallback = getFallbackMoviesByType(monthSlug);
