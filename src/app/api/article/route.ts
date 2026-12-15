@@ -337,9 +337,9 @@ async function fetchNeteaseLyrics(neteaseId: string): Promise<string[]> {
 }
 
 async function fetchRelatedStories(query: string): Promise<RelatedStory[]> {
-  const cleanQ = query.replace(/[《》【】#]/g, "").trim().slice(0, 48);
+  const cleanQ = query.replace(/[《》【】#"]/g, " ").trim().slice(0, 48);
   if (!cleanQ) return [];
-  const rssUrl = buildGoogleNewsRssUrl(`"${cleanQ}" when:7d`);
+  const rssUrl = buildGoogleNewsRssUrl(`${cleanQ} when:7d`);
   const items = await fetchRssFeed(rssUrl, "相关报道", 2600);
   return items.slice(0, 5).map((r) => ({
     title: r.title,
