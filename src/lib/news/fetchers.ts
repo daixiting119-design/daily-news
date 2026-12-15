@@ -145,12 +145,14 @@ const REDDIT_USER_AGENT = "web:daily-news-pulse:v1.0 (by /u/daily_news_pulse)";
 
 interface BskyPostView {
   uri: string;
+  indexedAt?: string;
   author?: {
     handle?: string;
     displayName?: string;
   };
   record?: {
     text?: string;
+    createdAt?: string;
   };
   labels?: Array<{ val?: string }>;
   likeCount?: number;
@@ -160,6 +162,7 @@ interface BskyPostView {
 
 const BSKY_NSFW_LABELS = new Set(["porn", "sexual", "nudity", "nsfw", "graphic-media"]);
 const BSKY_NSFW_REGEX = /onlyfans|nsfw|18\+|porn|nude|除毛|约炮|色情|福利姬|裸照|武器.*脸照/i;
+const BSKY_PROMO_REGEX = /pinned post|this feed runs on @|expand this thread for feed info/i;
 
 function isSafeBskyPost(p?: BskyPostView): p is BskyPostView {
   if (!p?.uri || !p?.record?.text) return false;
@@ -167,7 +170,20 @@ function isSafeBskyPost(p?: BskyPostView): p is BskyPostView {
     return false;
   }
   if (BSKY_NSFW_REGEX.test(p.record.text)) return false;
+  if (BSKY_PROMO_REGEX.test(p.record.text)) return false;
   return true;
+}
+
+function bskyPopularityScore(p: BskyPostView): number {
+  return (p.likeCount ?? 0) + (p.repostCount ?? 0) * 3 + (p.replyCount ?? 0) * 5;
+}
+
+function isWithinHours(p: BskyPostView, maxHours: number): boolean {
+  const ts = p.indexedAt || p.record?.createdAt;
+  if (!ts) return true;
+  const ms = Date.parse(ts);
+  if (!Number.isFinite(ms)) return true;
+  return Date.now() - ms <= maxHours * 3600 * 1000;
 }
 
 async function fetchBlueskyHotTop3(): Promise<{
@@ -176,31 +192,116 @@ async function fetchBlueskyHotTop3(): Promise<{
   fetchedFrom: string;
 } | null> {
   try {
-    const feedUrl =
-      "https://public.api.bsky.app/xrpc/app.bsky.feed.getFeed?feed=at%3A%2F%2Fdid%3Aplc%3Az72i7hdynmk6r22z27h6tvur%2Fapp.bsky.feed.generator%2Fwhats-hot&limit=50";
-    const feedRes = await fetchWithTimeout(feedUrl, 2500);
-    if (!feedRes.ok) return null;
+    const whatsHotUri =
+      "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/whats-hot";
+    const baseFeedUrl = `https://public.api.bsky.app/xrpc/app.bsky.feed.getFeed?feed=${encodeURIComponent(whatsHotUri)}&limit=100`;
 
-    const feedJson = (await feedRes.json()) as {
-      feed?: Array<{ post?: BskyPostView }>;
+    // Fetch page 1 of Discover (whats-hot) + official Trending Topics in parallel
+    const [page1Res, trendsRes] = await Promise.all([
+      fetchWithTimeout(baseFeedUrl, 2500),
+      fetchWithTimeout(
+        "https://public.api.bsky.app/xrpc/app.bsky.unspecced.getTrends?limit=5",
+        2200
+      ).catch(() => null),
+    ]);
+
+    if (!page1Res.ok) return null;
+
+    type FeedResponse = {
+      cursor?: string;
+      feed?: Array<{
+        post?: BskyPostView;
+        reason?: { $type?: string };
+      }>;
     };
 
-    const seenAuthors = new Set<string>();
-    const topPosts = (feedJson.feed ?? [])
-      .map((f) => f.post)
-      .filter((p): p is BskyPostView => {
-        if (!isSafeBskyPost(p)) return false;
-        const text = p.record?.text?.trim() ?? "";
-        const handle = p.author?.handle ?? "";
-        if (text.length < 30 || (p.replyCount ?? 0) < 3) {
-          return false;
+    const page1Json = (await page1Res.json()) as FeedResponse;
+    const candidatesByUri = new Map<string, BskyPostView>();
+
+    const collectFeedItems = (items?: FeedResponse["feed"]) => {
+      for (const entry of items ?? []) {
+        if (entry.reason?.$type === "app.bsky.feed.defs#reasonPin") continue;
+        const p = entry.post;
+        if (isSafeBskyPost(p) && !candidatesByUri.has(p.uri)) {
+          candidatesByUri.set(p.uri, p);
         }
-        if (handle && seenAuthors.has(handle)) return false;
-        if (handle) seenAuthors.add(handle);
-        return true;
-      })
-      .sort((a, b) => (b.likeCount ?? 0) - (a.likeCount ?? 0))
-      .slice(0, 3);
+      }
+    };
+
+    collectFeedItems(page1Json.feed);
+
+    // Build top trending-topic feed URLs (at most 3 active trends)
+    const trendFeedPromises: Promise<FeedResponse | null>[] = [];
+    if (trendsRes?.ok) {
+      const trendsJson = (await trendsRes.json()) as {
+        trends?: Array<{ link?: string; postCount?: number }>;
+      };
+      const trendLinks = (trendsJson.trends ?? [])
+        .sort((a, b) => (b.postCount ?? 0) - (a.postCount ?? 0))
+        .slice(0, 3);
+      for (const t of trendLinks) {
+        const match = t.link?.match(/\/profile\/([^/]+)\/feed\/([^/]+)/);
+        if (!match) continue;
+        const atUri = `at://${match[1]}/app.bsky.feed.generator/${match[2]}`;
+        const url = `https://public.api.bsky.app/xrpc/app.bsky.feed.getFeed?feed=${encodeURIComponent(atUri)}&limit=40`;
+        trendFeedPromises.push(
+          fetchWithTimeout(url, 2200)
+            .then((r) => (r.ok ? (r.json() as Promise<FeedResponse>) : null))
+            .catch(() => null)
+        );
+      }
+    }
+
+    // Paginate up to 3 more pages of whats-hot (400 posts total) while trend feeds load
+    const paginateWhatsHot = async () => {
+      let cursor = page1Json.cursor;
+      for (let page = 0; page < 3 && cursor; page++) {
+        const res = await fetchWithTimeout(
+          `${baseFeedUrl}&cursor=${encodeURIComponent(cursor)}`,
+          2200
+        ).catch(() => null);
+        if (!res?.ok) break;
+        const json = (await res.json()) as FeedResponse;
+        collectFeedItems(json.feed);
+        cursor = json.cursor;
+      }
+    };
+
+    const [, ...trendFeeds] = await Promise.all([
+      paginateWhatsHot(),
+      ...trendFeedPromises,
+    ]);
+    for (const tf of trendFeeds) {
+      collectFeedItems(tf?.feed);
+    }
+
+    const basePool = Array.from(candidatesByUri.values()).filter((p) => {
+      const text = p.record?.text?.trim() ?? "";
+      return text.length >= 20 && isWithinHours(p, 72);
+    });
+
+    // Prefer genuinely viral posts sorted BEFORE author deduplication
+    const tier1 = basePool.filter(
+      (p) => (p.likeCount ?? 0) >= 1500 && (p.replyCount ?? 0) >= 10
+    );
+    const tier2 = basePool.filter(
+      (p) => (p.likeCount ?? 0) >= 300 && (p.replyCount ?? 0) >= 5
+    );
+    const tier3 = basePool.filter((p) => (p.replyCount ?? 0) >= 3);
+
+    const rankedPool = (
+      tier1.length >= 3 ? tier1 : tier2.length >= 3 ? tier2 : tier3
+    ).sort((a, b) => bskyPopularityScore(b) - bskyPopularityScore(a));
+
+    const seenAuthors = new Set<string>();
+    const topPosts: BskyPostView[] = [];
+    for (const p of rankedPool) {
+      const handle = p.author?.handle ?? "";
+      if (handle && seenAuthors.has(handle)) continue;
+      if (handle) seenAuthors.add(handle);
+      topPosts.push(p);
+      if (topPosts.length >= 3) break;
+    }
 
     if (topPosts.length === 0) return null;
 
