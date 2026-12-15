@@ -434,6 +434,14 @@ export function NewsDashboard({
         }
       }
     }
+    for (const v of feed.categories.videos?.items ?? []) {
+      if (v.title && !hasCn(v.title) && !translatedGlobal[v.id]) {
+        needed.push({ key: v.id, text: v.title });
+      }
+      if (v.highlightSummary && !hasCn(v.highlightSummary) && !translatedGlobal[`${v.id}:sum`]) {
+        needed.push({ key: `${v.id}:sum`, text: v.highlightSummary });
+      }
+    }
     if (needed.length === 0) return;
 
     let cancelled = false;
@@ -525,7 +533,7 @@ export function NewsDashboard({
     return () => {
       cancelled = true;
     };
-  }, [feed.categories.global.items, translatedGlobal]);
+  }, [feed.categories.global.items, feed.categories.videos?.items, translatedGlobal]);
 
   const formatMmSs = (sec: number) => {
     const safe = Math.max(0, Math.floor(sec));
@@ -736,14 +744,19 @@ export function NewsDashboard({
   }, [feed.categories.global.items, translatedGlobal, q]);
 
   const filteredVideos = useMemo(() => {
-    const list = feed.categories.videos?.items ?? [];
+    const raw = feed.categories.videos?.items ?? [];
+    const list = raw.map((v) => ({
+      ...v,
+      title: translatedGlobal[v.id] ?? v.title,
+      highlightSummary: translatedGlobal[`${v.id}:sum`] ?? v.highlightSummary,
+    }));
     if (!q) return list;
     return list.filter((v) =>
       `${v.title} ${v.originalTitle} ${v.trendKeyword} ${v.highlightSummary} ${v.channel}`
         .toLowerCase()
         .includes(q)
     );
-  }, [feed.categories.videos, q]);
+  }, [feed.categories.videos, translatedGlobal, q]);
 
   const handlePlayVideo = (video: GlobalVideoItem) => {
     audioRef.current?.pause();

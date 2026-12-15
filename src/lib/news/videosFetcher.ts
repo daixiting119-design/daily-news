@@ -3,7 +3,7 @@ import { GlobalVideoItem, SourceStatus } from "../types";
 import { getFallbackGlobalVideos } from "./fallback";
 import { stripHtml } from "./filters";
 import { fetchWithTimeout } from "./rss";
-import { runWorkersAiNumbered, translateBatchToChinese } from "./translate";
+import { hasChinese, runWorkersAiNumbered, translateBatchToChinese } from "./translate";
 
 const xmlParser = new XMLParser({
   ignoreAttributes: false,
@@ -29,6 +29,7 @@ interface YtParsedVideo {
   viewNum: number;
   duration: string;
   publishedTime: string;
+  descriptionSnippet?: string;
 }
 
 function parseNumericSuffix(raw: string): number {
@@ -112,6 +113,16 @@ function extractYoutubeVideosFromHtml(html: string, limit = 8): YtParsedVideo[] 
           (vr.lengthText as { simpleText?: string })?.simpleText || "";
         const publishedTime =
           (vr.publishedTimeText as { simpleText?: string })?.simpleText || "";
+        const snippetRuns = (
+          vr.detailedMetadataSnippets as
+            | Array<{ snippetText?: { runs?: Array<{ text?: string }> } }>
+            | undefined
+        )?.[0]?.snippetText?.runs;
+        const descriptionSnippet = (snippetRuns ?? [])
+          .map((r) => r.text ?? "")
+          .join("")
+          .replace(/\s+/g, " ")
+          .trim();
 
         if (title && duration) {
           list.push({
@@ -122,6 +133,7 @@ function extractYoutubeVideosFromHtml(html: string, limit = 8): YtParsedVideo[] 
             viewNum: parseNumericSuffix(viewText),
             duration,
             publishedTime,
+            descriptionSnippet: descriptionSnippet || undefined,
           });
         }
       }
@@ -234,6 +246,7 @@ export async function fetchGlobalTrendingVideos(): Promise<{
       viewCount: string;
       duration: string;
       publishedTime: string;
+      descriptionSnippet?: string;
       relatedNewsTitle?: string;
       relatedNewsUrl?: string;
       source: string;
@@ -258,6 +271,7 @@ export async function fetchGlobalTrendingVideos(): Promise<{
         viewCount: formatChineseViews(yt.viewText, yt.viewNum),
         duration: yt.duration,
         publishedTime: yt.publishedTime || "本周热门",
+        descriptionSnippet: yt.descriptionSnippet,
         relatedNewsTitle: trend.newsTitle || undefined,
         relatedNewsUrl: trend.newsUrl || undefined,
         source: "Google 热搜 × YouTube",
@@ -282,6 +296,7 @@ export async function fetchGlobalTrendingVideos(): Promise<{
         viewCount: formatChineseViews(yt.viewText, yt.viewNum),
         duration: yt.duration,
         publishedTime: yt.publishedTime || "今日更新",
+        descriptionSnippet: yt.descriptionSnippet,
         source: "YouTube 当日热榜",
       });
     }
@@ -294,41 +309,107 @@ export async function fetchGlobalTrendingVideos(): Promise<{
       };
     }
 
-    // Batch generate concise Chinese titles + highlight summaries via Workers AI
+    // Batch generate concise Chinese titles + highlight summaries via Workers AI (separate delimiter `|||`)
     const prompts = candidates.map((c) =>
       [
-        `视频原标题：${c.originalTitle}`,
+        `视频原标题：${c.originalTitle.replace(/\|/g, " - ")}`,
+        c.descriptionSnippet ? `视频简介：${c.descriptionSnippet.slice(0, 120)}` : "",
         `关联热词：${c.trendKeyword}`,
         c.relatedNewsTitle ? `新闻线索：${c.relatedNewsTitle}` : "",
         `频道：${c.channel}`,
       ]
         .filter(Boolean)
-        .join("｜")
+        .join("；")
     );
 
     const aiMap = await runWorkersAiNumbered(
-      "你是一位资深国际视频新闻编辑。请把下面以 [1]、[2]... 编号的每条全球热门视频/热搜条目，分别输出一行「自然通顺的简体中文标题｜看点摘要：35-65字说清全球大众为什么今天在围观这件事」。专有名词或人名务必准确（不确定译名时请直接保留英文原名，严禁瞎编中文人名）。严格保留 [1]、[2]... 编号，每条仅一行，并用中文竖线「｜」分隔标题和摘要。",
+      "你是一位资深国际视频新闻编辑。请把下面以 [1]、[2]... 编号的每条全球热门视频/热搜条目，分别输出一行「自然通顺的简体中文标题 ||| 看点摘要：35-65字说清视频讲了什么及全球大众关注原因」。专有名词或人名务必准确（不确定译名可保留英文原名，但标题主体必须是中文）。严格保留 [1]、[2]... 编号，每条仅一行，并用三个竖线「|||」分隔标题和摘要。",
       prompts,
       1100,
       0.25
     );
 
-    // Fallback translation if Workers AI unavailable
-    const fallbackTitles = !aiMap
-      ? await translateBatchToChinese(candidates.map((c) => c.originalTitle))
-      : [];
+    // Guarantee Chinese titles & grounded summaries even if Workers AI daily free quota was reached
+    const missingIdx = candidates
+      .map((_, idx) => idx)
+      .filter((idx) => {
+        const line = aiMap?.get(idx + 1) || "";
+        const firstPart = line.split("|||")[0]?.trim() || "";
+        return !hasChinese(firstPart);
+      });
+
+    let translatedTitleMap = new Map<number, string>();
+    let translatedNewsMap = new Map<number, string>();
+    let translatedSnippetMap = new Map<number, string>();
+    let translatedKwMap = new Map<number, string>();
+
+    if (missingIdx.length > 0) {
+      const batchTexts: string[] = [];
+      const slots: Array<{ idx: number; kind: "title" | "news" | "snippet" | "kw" }> = [];
+      for (const idx of missingIdx) {
+        const c = candidates[idx];
+        batchTexts.push(c.originalTitle);
+        slots.push({ idx, kind: "title" });
+        if (c.relatedNewsTitle) {
+          batchTexts.push(c.relatedNewsTitle);
+          slots.push({ idx, kind: "news" });
+        }
+        if (c.descriptionSnippet) {
+          batchTexts.push(c.descriptionSnippet.slice(0, 140));
+          slots.push({ idx, kind: "snippet" });
+        }
+        if (c.trendKeyword && c.trendKeyword !== c.channel) {
+          batchTexts.push(c.trendKeyword);
+          slots.push({ idx, kind: "kw" });
+        }
+      }
+
+      const translatedAll = await translateBatchToChinese(batchTexts);
+      slots.forEach((s, pos) => {
+        const val = translatedAll[pos]?.trim();
+        if (!val) return;
+        if (s.kind === "title") translatedTitleMap.set(s.idx, val);
+        else if (s.kind === "news") translatedNewsMap.set(s.idx, val);
+        else if (s.kind === "snippet") translatedSnippetMap.set(s.idx, val);
+        else if (s.kind === "kw") translatedKwMap.set(s.idx, val);
+      });
+    }
+
+    const trimHighlight = (text: string, maxLen = 70) => {
+      const clean = text.replace(/\s+/g, " ").trim();
+      return clean.length > maxLen ? `${clean.slice(0, maxLen)}…` : clean;
+    };
 
     const items: GlobalVideoItem[] = candidates.map((c, idx) => {
       const line = aiMap?.get(idx + 1) || "";
-      const parts = line.split(/[｜|]/);
-      const cnTitle =
-        parts[0]?.trim() || fallbackTitles[idx] || c.originalTitle;
-      const rawSummary = parts.slice(1).join("｜").trim();
-      const highlightSummary = rawSummary
-        ? rawSummary.startsWith("看点摘要")
-          ? rawSummary
-          : `看点摘要：${rawSummary}`
-        : `看点摘要：因“${c.trendKeyword}”成为今日全球热门关注焦点，${c.channel} 发布的该视频在 YouTube 获得高热度讨论。`;
+      const hasAiDelim = line.includes("|||");
+      const parts = hasAiDelim ? line.split("|||") : line.split(/[｜|]/);
+      const aiTitle = parts[0]?.trim() || "";
+      const aiRawSummary = parts.slice(1).join(" ").trim();
+
+      const cnTitle = hasChinese(aiTitle)
+        ? aiTitle
+        : translatedTitleMap.get(idx) || aiTitle || c.originalTitle;
+
+      let highlightSummary = "";
+      if (aiRawSummary && hasChinese(aiRawSummary)) {
+        highlightSummary = aiRawSummary.startsWith("看点摘要")
+          ? aiRawSummary
+          : `看点摘要：${aiRawSummary}`;
+      } else {
+        const cnNews = translatedNewsMap.get(idx);
+        const cnSnippet = translatedSnippetMap.get(idx);
+        const cnKw = translatedKwMap.get(idx) || c.trendKeyword;
+        if (cnNews && cnSnippet && !cnNews.startsWith(cnSnippet.slice(0, 12))) {
+          highlightSummary = `看点摘要：${trimHighlight(cnNews, 42)}；视频主要介绍${trimHighlight(cnSnippet, 44)}`;
+        } else if (cnNews) {
+          highlightSummary = `看点摘要：${trimHighlight(cnNews, 62)}（热搜词「${cnKw}」引发高关注）。`;
+        } else if (cnSnippet) {
+          highlightSummary = `看点摘要：${trimHighlight(cnSnippet, 72)}`;
+        } else {
+          highlightSummary = `看点摘要：视频主要聚焦「${trimHighlight(cnTitle, 44)}」，由 ${c.channel} 发布（${c.viewCount}）。`;
+        }
+      }
 
       return {
         id: `vid-${c.videoId}`,

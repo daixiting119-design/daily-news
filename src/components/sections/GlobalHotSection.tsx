@@ -88,64 +88,64 @@ export function GlobalHotSection({
                   </span>
 
                   <div className="min-w-0 flex-1">
-                    {/* Responsive meta + actions bar: wraps cleanly on small screens without squeezing the headline */}
-                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
-                        <span className="max-w-[180px] truncate bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-white dark:bg-slate-200 dark:text-slate-950 sm:max-w-none">
-                          {post.subreddit || post.platform}
-                        </span>
-                        <span className="shrink-0 font-mono">
-                          {formatPoints(post.points)} 赞 · {post.commentCount} 评
-                        </span>
-                      </div>
+                    {/* Line 1: Post handle ID + like/comment metrics */}
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                      <span className="max-w-full truncate bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-white dark:bg-slate-200 dark:text-slate-950">
+                        {post.subreddit || post.platform}
+                      </span>
+                      <span className="shrink-0 font-mono">
+                        {formatPoints(post.points)} 赞 · {post.commentCount} 评
+                      </span>
+                    </div>
 
-                      <div className="flex shrink-0 items-center gap-2 text-[11px] text-slate-400">
-                        <button
-                          type="button"
-                          onClick={() => toggleOriginal(post.id)}
-                          className={`inline-flex items-center gap-0.5 border px-1.5 py-0.5 text-[10px] transition-colors ${
-                            showOriginal
-                              ? "border-[#c8102e] text-[#c8102e]"
-                              : "border-slate-200 text-slate-500 hover:border-slate-400 dark:border-slate-700 dark:text-slate-400"
-                          }`}
-                          title="切换英文原文 / 中文翻译"
-                        >
-                          <Languages className="h-3 w-3" />
-                          {showOriginal ? "看译文" : "原文"}
-                        </button>
+                    {/* Line 2: Original/Translation toggle, Detail, and Bookmark buttons */}
+                    <div className="mt-1.5 mb-2 flex flex-wrap items-center gap-2.5 text-[11px] text-slate-400">
+                      <button
+                        type="button"
+                        onClick={() => toggleOriginal(post.id)}
+                        className={`inline-flex items-center gap-0.5 border px-1.5 py-0.5 text-[10px] transition-colors ${
+                          showOriginal
+                            ? "border-[#c8102e] text-[#c8102e]"
+                            : "border-slate-200 text-slate-500 hover:border-slate-400 dark:border-slate-700 dark:text-slate-400"
+                        }`}
+                        title="切换英文原文 / 中文翻译"
+                      >
+                        <Languages className="h-3 w-3" />
+                        {showOriginal ? "看译文" : "原文"}
+                      </button>
 
-                        <Link
-                          href={detailHref}
-                          className="inline-flex items-center gap-0.5 text-slate-600 hover:text-[#c8102e] dark:text-slate-400"
-                          title="站内查看全文与评论"
-                        >
-                          详情
-                          <ChevronRight className="h-3 w-3" />
-                        </Link>
+                      <Link
+                        href={detailHref}
+                        className="inline-flex items-center gap-0.5 text-slate-600 hover:text-[#c8102e] dark:text-slate-400"
+                        title="站内查看全文与评论"
+                      >
+                        详情
+                        <ChevronRight className="h-3 w-3" />
+                      </Link>
 
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onToggleBookmark({
-                              id: post.id,
-                              title: post.title,
-                              category: `全球热帖 · ${post.subreddit || post.platform}`,
-                              url: post.discussionUrl,
-                              source: post.platform,
-                            })
-                          }
-                          className={`p-0.5 transition-colors ${
-                            saved
-                              ? "text-[#c8102e]"
-                              : "text-slate-300 hover:text-slate-600 dark:text-slate-600"
-                          }`}
-                          aria-label="收藏"
-                        >
-                          <Bookmark
-                            className={`h-3.5 w-3.5 ${saved ? "fill-current" : ""}`}
-                          />
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onToggleBookmark({
+                            id: post.id,
+                            title: post.title,
+                            category: `全球热帖 · ${post.subreddit || post.platform}`,
+                            url: post.discussionUrl,
+                            source: post.platform,
+                          })
+                        }
+                        className={`inline-flex items-center gap-0.5 p-0.5 transition-colors ${
+                          saved
+                            ? "text-[#c8102e]"
+                            : "text-slate-400 hover:text-slate-700 dark:text-slate-500 dark:hover:text-slate-200"
+                        }`}
+                        aria-label="收藏"
+                      >
+                        <Bookmark
+                          className={`h-3.5 w-3.5 ${saved ? "fill-current" : ""}`}
+                        />
+                        <span className="text-[10px]">{saved ? "已收藏" : "收藏"}</span>
+                      </button>
                     </div>
 
                     <Link

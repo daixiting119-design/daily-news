@@ -42,6 +42,8 @@ interface WorkersAiBinding {
   }>;
 }
 
+let aiCooldownUntil = 0;
+
 export async function runWorkersAiNumbered(
   systemPrompt: string,
   items: string[],
@@ -49,6 +51,7 @@ export async function runWorkersAiNumbered(
   temperature = 0.25
 ): Promise<Map<number, string> | null> {
   if (items.length === 0) return null;
+  if (Date.now() < aiCooldownUntil) return null;
   try {
     const { getCloudflareContext } = await import("@opennextjs/cloudflare");
     const ctx = await getCloudflareContext({ async: true });
@@ -92,6 +95,8 @@ export async function runWorkersAiNumbered(
 
     return map.size > 0 ? map : null;
   } catch {
+    // Pause Workers AI briefly if daily free neuron quota or rate limit was hit
+    aiCooldownUntil = Date.now() + 5 * 60 * 1000;
     return null;
   }
 }
@@ -143,6 +148,28 @@ async function callGoogleTranslate(text: string): Promise<string | null> {
   }
 }
 
+async function callGoogleClients5Translate(text: string): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2400);
+  try {
+    const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=zh-CN&q=${encodeURIComponent(text.slice(0, 1200))}`;
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (Array.isArray(data) && Array.isArray(data[0]) && typeof data[0][0] === "string") {
+      return data[0][0].trim() || null;
+    }
+    if (Array.isArray(data) && typeof data[0] === "string") {
+      return data[0].trim() || null;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function callMyMemoryTranslate(text: string): Promise<string | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 2200);
@@ -174,13 +201,17 @@ export async function translateToChinese(text: string): Promise<string> {
   const aiRes = await translateBatchViaWorkersAi([cleaned]);
   if (aiRes?.[0] && hasChinese(aiRes[0])) return aiRes[0];
 
-  const googleRes = await callGoogleTranslate(cleaned);
+  const [c5Res, googleRes] = await Promise.all([
+    callGoogleClients5Translate(cleaned),
+    callGoogleTranslate(cleaned),
+  ]);
+  if (c5Res && hasChinese(c5Res)) return postProcessTranslation(c5Res);
   if (googleRes && hasChinese(googleRes)) return postProcessTranslation(googleRes);
 
   const myMemoryRes = await callMyMemoryTranslate(cleaned);
   if (myMemoryRes && hasChinese(myMemoryRes)) return postProcessTranslation(myMemoryRes);
 
-  return googleRes ? postProcessTranslation(googleRes) : text.trim();
+  return c5Res || googleRes ? postProcessTranslation(c5Res || googleRes || "") : text.trim();
 }
 
 const SEP = "\n[[[SEP]]]\n";
@@ -193,13 +224,13 @@ export async function translateBatchToChinese(
     return texts;
   }
 
-  // 1) Primary: Cloudflare Workers AI (idiomatic LLM translation, no rate-limit/machine-speak)
+  // 1) Primary: Cloudflare Workers AI (idiomatic LLM translation)
   const aiRes = await translateBatchViaWorkersAi(texts);
   if (aiRes && aiRes.some((t) => hasChinese(t))) {
     return aiRes;
   }
 
-  // 2) Secondary: Google Translate batch (used in local dev or if AI binding unavailable)
+  // 2) Secondary: Google Translate batch
   const joined = texts
     .map((t) => applyGlossaryBeforeTranslate(t.replace(/\r?\n/g, " ").trim()))
     .join(SEP);
@@ -215,5 +246,20 @@ export async function translateBatchToChinese(
     }
   }
 
-  return texts;
+  // 3) Tertiary: Parallel per-item translation via clients5.google.com + MyMemory
+  const perItemResults = await Promise.all(
+    texts.map(async (orig) => {
+      const trimmed = applyGlossaryBeforeTranslate(orig.replace(/\r?\n/g, " ").trim());
+      if (!trimmed || hasChinese(trimmed)) return orig;
+      const c5 = await callGoogleClients5Translate(trimmed);
+      if (c5 && hasChinese(c5)) return postProcessTranslation(c5);
+      const gtx = await callGoogleTranslate(trimmed);
+      if (gtx && hasChinese(gtx)) return postProcessTranslation(gtx);
+      const mm = await callMyMemoryTranslate(trimmed);
+      if (mm && hasChinese(mm)) return postProcessTranslation(mm);
+      return orig;
+    })
+  );
+
+  return perItemResults;
 }
