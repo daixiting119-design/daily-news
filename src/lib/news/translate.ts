@@ -1,7 +1,8 @@
 /**
- * Ensures text is translated into Simplified Chinese.
- * Uses Google Translate GTX first and falls back to MyMemory if rate-limited,
- * plus a batch helper to minimize concurrent outbound translation requests.
+ * Translates English headlines and social posts into natural, idiomatic Simplified Chinese.
+ * Prefers Cloudflare Workers AI (`@cf/mistralai/mistral-small-3.1-24b-instruct`) via `env.AI`
+ * binding (free tier, natural slang/context understanding, zero IP rate limits),
+ * with Google Translate & MyMemory fallbacks for non-Worker environments.
  */
 
 export function hasChinese(text: string): boolean {
@@ -16,20 +17,89 @@ function applyGlossaryBeforeTranslate(text: string): string {
     .replace(/\bELI5\b/g, "通俗解释")
     .replace(/\bAITA\b/g, "这事算我错吗")
     .replace(/\bCMV\b/g, "欢迎反驳我")
-    .replace(/\bIMO\b/gi, "在我看来")
-    .replace(/\bTBH\b/gi, "说实话")
-    .replace(/\bOP\b/g, "楼主");
+    .replace(/\bIMO\b/g, "在我看来")
+    .replace(/\bTBH\b/g, "说实话");
 }
 
 function postProcessTranslation(text: string): string {
   return text
     .replace(/朝日 Linux/g, "Asahi Linux")
-    .replace(/拉斯特/g, "Rust");
+    .replace(/拉斯特/g, "Rust")
+    .trim();
+}
+
+interface WorkersAiBinding {
+  run: (
+    model: string,
+    input: {
+      messages: Array<{ role: "system" | "user" | "assistant"; content: string }>;
+      max_tokens?: number;
+      temperature?: number;
+    }
+  ) => Promise<{
+    response?: string;
+    choices?: Array<{ message?: { content?: string } }>;
+  }>;
+}
+
+async function translateBatchViaWorkersAi(
+  texts: string[]
+): Promise<string[] | null> {
+  try {
+    const { getCloudflareContext } = await import("@opennextjs/cloudflare");
+    const ctx = await getCloudflareContext({ async: true });
+    const ai = (ctx?.env as { AI?: WorkersAiBinding } | undefined)?.AI;
+    if (!ai?.run) return null;
+
+    const numberedInput = texts
+      .map((t, i) => `[${i + 1}] ${applyGlossaryBeforeTranslate(t.replace(/\r?\n/g, " ").trim())}`)
+      .join("\n");
+
+    const result = await ai.run("@cf/mistralai/mistral-small-3.1-24b-instruct", {
+      messages: [
+        {
+          role: "system",
+          content:
+            "你是一位资深中文新闻编辑兼海外社交媒体翻译。请把下面以 [1]、[2]... 编号的英文条目逐条意译为自然、地道、口语化且通顺的简体中文（专有名词如 Mar-a-Lago 译作海湖庄园，Bald Eagle 译作白头海雕，遇到英文热梗/反讽要译出原本语气，不要生硬直译）。必须严格保留相同编号 [1]、[2]... 每条一行，不要输出任何额外解释或多余内容。",
+        },
+        { role: "user", content: numberedInput },
+      ],
+      max_tokens: 900,
+      temperature: 0.25,
+    });
+
+    const rawOutput =
+      result?.response ||
+      result?.choices?.[0]?.message?.content ||
+      "";
+    if (!rawOutput) return null;
+
+    const map = new Map<number, string>();
+    for (const line of rawOutput.split(/\r?\n/)) {
+      const m = line.match(/^\s*\[(\d+)\]\s*(.+)$/);
+      if (m) {
+        map.set(Number.parseInt(m[1], 10), postProcessTranslation(m[2]));
+      }
+    }
+
+    if (map.size === texts.length) {
+      return texts.map((orig, i) => map.get(i + 1) || orig);
+    }
+
+    // Partial recovery if most items matched cleanly
+    if (map.size >= Math.ceil(texts.length / 2)) {
+      return texts.map((orig, i) => map.get(i + 1) || orig);
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 async function callGoogleTranslate(text: string): Promise<string | null> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 1800);
+  const timer = setTimeout(() => controller.abort(), 2200);
   try {
     const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=${encodeURIComponent(text.slice(0, 1400))}`;
     const res = await fetch(url, {
@@ -58,7 +128,7 @@ async function callGoogleTranslate(text: string): Promise<string | null> {
 
 async function callMyMemoryTranslate(text: string): Promise<string | null> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 1800);
+  const timer = setTimeout(() => controller.abort(), 2200);
   try {
     const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 480))}&langpair=en|zh-CN`;
     const res = await fetch(url, { signal: controller.signal });
@@ -84,6 +154,9 @@ export async function translateToChinese(text: string): Promise<string> {
   if (!cleaned) return cleaned;
   if (hasChinese(cleaned)) return cleaned;
 
+  const aiRes = await translateBatchViaWorkersAi([cleaned]);
+  if (aiRes?.[0] && hasChinese(aiRes[0])) return aiRes[0];
+
   const googleRes = await callGoogleTranslate(cleaned);
   if (googleRes && hasChinese(googleRes)) return postProcessTranslation(googleRes);
 
@@ -103,6 +176,13 @@ export async function translateBatchToChinese(
     return texts;
   }
 
+  // 1) Primary: Cloudflare Workers AI (idiomatic LLM translation, no rate-limit/machine-speak)
+  const aiRes = await translateBatchViaWorkersAi(texts);
+  if (aiRes && aiRes.some((t) => hasChinese(t))) {
+    return aiRes;
+  }
+
+  // 2) Secondary: Google Translate batch (used in local dev or if AI binding unavailable)
   const joined = texts
     .map((t) => applyGlossaryBeforeTranslate(t.replace(/\r?\n/g, " ").trim()))
     .join(SEP);
@@ -118,6 +198,5 @@ export async function translateBatchToChinese(
     }
   }
 
-  // Fast fail on server: browser-side hydration translates remaining items via user IP
   return texts;
 }

@@ -17,6 +17,9 @@
       "service": "daily-news-pulse"
     }
   ],
+  "ai": {
+    "binding": "AI"
+  },
   "observability": {
     "enabled": true
   }
