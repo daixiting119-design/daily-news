@@ -24,7 +24,7 @@ interface CachedEntry {
   expiresAt: number;
 }
 
-const CACHE_TTL_MS = 15 * 60 * 1000;
+const CACHE_TTL_MS = 2 * 60 * 1000;
 let memoryCache: CachedEntry | null = null;
 
 function getChinaDateContext() {
@@ -146,11 +146,15 @@ export function getInstantOrCachedFeed(): {
 }
 
 export async function getDailyFeed(forceRefresh = false): Promise<DailyFeedPayload> {
-  if (!forceRefresh && memoryCache && Date.now() < memoryCache.expiresAt) {
+  const ctx = getChinaDateContext();
+  if (
+    !forceRefresh &&
+    memoryCache &&
+    memoryCache.payload.date === ctx.date &&
+    Date.now() < memoryCache.expiresAt
+  ) {
     return memoryCache.payload;
   }
-
-  const ctx = getChinaDateContext();
 
   const [tech, weibo, global, videos, economy, music, movies] = await Promise.all([
     fetchTechAiNews(ctx.iso),

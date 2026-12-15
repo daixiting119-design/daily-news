@@ -20,9 +20,7 @@ export async function GET(request: NextRequest) {
         status: 200,
         headers: {
           "Content-Type": "text/markdown; charset=utf-8",
-          "Cache-Control": forceRefresh
-            ? "no-store"
-            : "public, max-age=180, s-maxage=900, stale-while-revalidate=3600",
+          "Cache-Control": "no-store, no-cache, must-revalidate",
         },
       });
     }
@@ -30,9 +28,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(feed, {
       status: 200,
       headers: {
-        "Cache-Control": forceRefresh
-          ? "no-store"
-          : "public, max-age=180, s-maxage=900, stale-while-revalidate=3600",
+        "Cache-Control": "no-store, no-cache, must-revalidate",
       },
     });
   } catch (error) {

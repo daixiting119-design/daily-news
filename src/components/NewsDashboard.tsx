@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   Bookmark,
   ChevronRight,
+  Loader2,
   Moon,
   Music2,
   Pause,
@@ -61,6 +62,7 @@ export function NewsDashboard({
 }) {
   const [feed, setFeed] = useState<DailyFeedPayload>(initialFeed);
   const [syncingLive, setSyncingLive] = useState(initialNeedsSync);
+  const [showLoadingShell, setShowLoadingShell] = useState(initialNeedsSync);
   const [activeTab, setActiveTab] = useState<ActiveTab>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [refreshing, setRefreshing] = useState(false);
@@ -82,6 +84,7 @@ export function NewsDashboard({
   const [audioDuration, setAudioDuration] = useState(240);
 
   const hydratedRef = useRef(false);
+  const restoredFromDetailRef = useRef(false);
 
   useEffect(() => {
     try {
@@ -93,24 +96,8 @@ export function NewsDashboard({
       const storedBm = localStorage.getItem(BOOKMARKS_KEY);
       if (storedBm) setSavedItems(JSON.parse(storedBm));
 
-      // Hydrate live cached feed from sessionStorage if SSR served instant shell
-      if (initialNeedsSync) {
-        const cachedRaw = sessionStorage.getItem(FEED_CACHE_KEY);
-        if (cachedRaw) {
-          const cached = JSON.parse(cachedRaw) as DailyFeedPayload;
-          if (
-            cached?.categories &&
-            cached.categories.videos &&
-            cached.date === initialFeed.date &&
-            cached.liveCategoriesCount >= initialFeed.liveCategoriesCount
-          ) {
-            setFeed(cached);
-            setSyncingLive(false);
-          }
-        }
-      }
-
-      // Restore tab, search query, and scroll position when returning from /article
+      // Restore tab, search query, feed snapshot, and scroll ONLY when returning from /article
+      let restoredFromDetail = false;
       const viewRaw = sessionStorage.getItem(VIEW_STATE_KEY);
       if (viewRaw) {
         const saved = JSON.parse(viewRaw) as {
@@ -120,10 +107,25 @@ export function NewsDashboard({
           restorePending?: boolean;
         };
         if (saved?.restorePending) {
+          restoredFromDetail = true;
           sessionStorage.setItem(
             VIEW_STATE_KEY,
             JSON.stringify({ ...saved, restorePending: false })
           );
+          const cachedRaw = sessionStorage.getItem(FEED_CACHE_KEY);
+          if (cachedRaw) {
+            const cached = JSON.parse(cachedRaw) as DailyFeedPayload;
+            if (
+              cached?.categories &&
+              cached.categories.videos &&
+              cached.date === initialFeed.date
+            ) {
+              restoredFromDetailRef.current = true;
+              setFeed(cached);
+              setShowLoadingShell(false);
+              setSyncingLive(false);
+            }
+          }
           if (saved.activeTab) setActiveTab(saved.activeTab);
           if (typeof saved.searchQuery === "string") {
             setSearchQuery(saved.searchQuery);
@@ -141,39 +143,46 @@ export function NewsDashboard({
           }
         }
       }
+
+      if (restoredFromDetail) {
+        setShowLoadingShell(false);
+      }
     } catch {
       // ignore storage errors
     } finally {
       hydratedRef.current = true;
     }
-  }, [initialFeed.date, initialFeed.liveCategoriesCount, initialNeedsSync]);
+  }, [initialFeed.date, initialNeedsSync]);
 
-  // Keep latest feed snapshot in sessionStorage for zero-latency detail page navigation
+  // Keep latest live feed snapshot in sessionStorage (never cache loading/fallback placeholder)
   useEffect(() => {
-    if (!hydratedRef.current && initialNeedsSync) return;
+    if (showLoadingShell || (!hydratedRef.current && initialNeedsSync)) return;
     try {
       sessionStorage.setItem(FEED_CACHE_KEY, JSON.stringify(feed));
     } catch {
       // ignore quota/private mode errors
     }
-  }, [feed, initialNeedsSync]);
+  }, [feed, initialNeedsSync, showLoadingShell]);
 
-  // Non-blocking background sync of live news when SSR served the instant baseline shell
+  // Fetch fresh live news when opening page (skip if just returned from detail page with live cache)
   useEffect(() => {
-    if (!initialNeedsSync) return;
+    if (!initialNeedsSync || restoredFromDetailRef.current) return;
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch("/api/news");
+        const res = await fetch("/api/news", { cache: "no-store" });
         if (!res.ok) return;
         const data = (await res.json()) as DailyFeedPayload;
         if (!cancelled && data?.categories) {
           setFeed(data);
         }
       } catch {
-        // keep instant baseline seamlessly
+        // keep fallback only if network fails completely
       } finally {
-        if (!cancelled) setSyncingLive(false);
+        if (!cancelled) {
+          setShowLoadingShell(false);
+          setSyncingLive(false);
+        }
       }
     })();
     return () => {
@@ -819,6 +828,42 @@ export function NewsDashboard({
 
       {/* Main Editorial Content */}
       <main className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 lg:px-8">
+        {showLoadingShell ? (
+          <div className="space-y-8 py-4">
+            <div className="flex items-center gap-2.5 border-l-2 border-[#c8102e] bg-slate-50 px-4 py-3 text-xs font-medium text-slate-700 dark:bg-slate-900/70 dark:text-slate-300">
+              <Loader2 className="h-4 w-4 animate-spin text-[#c8102e]" />
+              正在加载今日最新实时资讯、微博热搜、全球热帖与热门视频，请稍候...
+            </div>
+
+            <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+              <div className="space-y-4 lg:col-span-7">
+                <div className="h-6 w-36 animate-pulse bg-slate-200 dark:bg-slate-800" />
+                <div className="h-28 w-full animate-pulse bg-slate-100 dark:bg-slate-900" />
+                <div className="h-20 w-full animate-pulse bg-slate-100 dark:bg-slate-900" />
+                <div className="h-20 w-full animate-pulse bg-slate-100 dark:bg-slate-900" />
+              </div>
+              <div className="space-y-3 lg:col-span-5">
+                <div className="h-6 w-32 animate-pulse bg-slate-200 dark:bg-slate-800" />
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div
+                    key={i}
+                    className="h-8 w-full animate-pulse bg-slate-100 dark:bg-slate-900"
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="h-48 animate-pulse border border-slate-200 bg-slate-100 dark:border-slate-800 dark:bg-slate-900"
+                />
+              ))}
+            </div>
+          </div>
+        ) : (
+          <>
         {activeTab === "all" && (
           <div className="space-y-10">
             {/* Row 1: Tech AI (7 cols) + Weibo Hot Top 10 (5 cols) */}
@@ -1132,6 +1177,8 @@ export function NewsDashboard({
               </ul>
             )}
           </section>
+        )}
+          </>
         )}
       </main>
 
