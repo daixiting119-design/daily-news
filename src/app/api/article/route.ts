@@ -27,6 +27,7 @@ interface ArticleDetailResponse {
   eventDigest?: string;
   lyrics?: string[];
   sourceTitle?: string;
+  debugInfo?: Record<string, unknown>;
 }
 
 const CACHE_TTL_MS = 15 * 60 * 1000;
@@ -463,11 +464,14 @@ function hasTopicOverlap(query: string, candidateText: string): boolean {
   return hits >= Math.max(2, Math.ceil(bigrams.length * 0.28));
 }
 
-async function fetchBingNewsCards(cleanQ: string): Promise<RelatedStory[]> {
+async function fetchBingNewsCards(
+  cleanQ: string,
+  debug?: Record<string, unknown>
+): Promise<RelatedStory[]> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3800);
   try {
-    const url = `https://www.bing.com/news/search?q=${encodeURIComponent(cleanQ)}&mkt=zh-CN`;
+    const url = `https://www.bing.com/news/search?q=${encodeURIComponent(cleanQ)}&setlang=zh-hans`;
     const res = await fetch(url, {
       signal: controller.signal,
       headers: {
@@ -476,7 +480,10 @@ async function fetchBingNewsCards(cleanQ: string): Promise<RelatedStory[]> {
         "Accept-Language": "zh-CN,zh;q=0.9",
       },
     });
-    if (!res.ok) return [];
+    if (!res.ok) {
+      if (debug) debug.bingStatus = res.status;
+      return [];
+    }
     const html = await res.text();
     const stories: RelatedStory[] = [];
     const seen = new Set<string>();
@@ -485,7 +492,9 @@ async function fetchBingNewsCards(cleanQ: string): Promise<RelatedStory[]> {
     const cardRe =
       /<a[^>]+(?:class="title"[^>]+href="([^"]+)"|href="([^"]+)"[^>]+class="title")[^>]*>([\s\S]*?)<\/a>[\s\S]{0,700}?<div[^>]+class="snippet"[^>]*>([\s\S]*?)<\/div>/gi;
 
+    let rawCardMatches = 0;
     for (const m of html.matchAll(cardRe)) {
+      rawCardMatches++;
       const rawUrl = decodeHtmlEntities(m[1] || m[2] || "").trim();
       if (!rawUrl.startsWith("http") || seen.has(rawUrl)) continue;
       seen.add(rawUrl);
@@ -503,32 +512,58 @@ async function fetchBingNewsCards(cleanQ: string): Promise<RelatedStory[]> {
       if (stories.length >= 5) break;
     }
 
+    if (debug) {
+      debug.bingStatus = res.status;
+      debug.bingUrl = res.url;
+      debug.bingLen = html.length;
+      debug.bingRawCards = rawCardMatches;
+      debug.bingKept = stories.length;
+    }
+
     return stories;
-  } catch {
+  } catch (e) {
+    if (debug) debug.bingErr = e instanceof Error ? e.message : String(e);
     return [];
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function fetchRelatedStories(query: string): Promise<RelatedStory[]> {
-  const cleanQ = query.replace(/[《》【】#"]/g, " ").trim().slice(0, 48);
+async function fetchRelatedStories(
+  query: string,
+  debug?: Record<string, unknown>
+): Promise<RelatedStory[]> {
+  const cleanQ = query
+    .replace(/[《》【】#"]/g, " ")
+    .replace(/[的了着]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 48);
   if (!cleanQ) return [];
 
   // Primary: Bing News HTML search (returns direct publisher URLs & avoids Google RSS rate limits on CF Workers)
-  const bingStories = await fetchBingNewsCards(cleanQ);
+  const bingStories = await fetchBingNewsCards(cleanQ, debug);
   if (bingStories.length > 0) return bingStories;
 
   // Fallback: Google News RSS search
   const rssUrl = buildGoogleNewsRssUrl(`${cleanQ} when:7d`);
   const items = await fetchRssFeed(rssUrl, "相关报道", 3800);
-  return items.slice(0, 5).map((r) => ({
-    title: r.title,
-    summary: r.description,
-    source: r.source,
-    url: r.link,
-    publishedAt: r.pubDate,
-  }));
+  if (debug) debug.gnewsCount = items.length;
+  return items.slice(0, 5).map((r) => {
+    const cleanDesc = stripTags(r.description || "");
+    const titlePrefix = r.title.replace(/\s+/g, "").slice(0, 14);
+    const descIsHeadlineEcho =
+      titlePrefix.length >= 6 &&
+      cleanDesc.replace(/\s+/g, "").startsWith(titlePrefix) &&
+      cleanDesc.length <= r.title.length + 32;
+    return {
+      title: r.title,
+      summary: descIsHeadlineEcho ? "" : cleanDesc,
+      source: r.source,
+      url: r.link,
+      publishedAt: r.pubDate,
+    };
+  });
 }
 
 async function fetchHackerNewsItemDetail(
@@ -624,8 +659,11 @@ export async function GET(req: NextRequest) {
   const summary = (searchParams.get("summary") || "").trim();
   const neteaseId = (searchParams.get("neteaseId") || "").trim();
 
-  const cacheKey = `v4|${category}|${neteaseId}|${url}|${title.slice(0, 40)}`;
-  const cached = articleCache.get(cacheKey);
+  const wantDebug = searchParams.get("debug") === "1";
+  const debugInfo: Record<string, unknown> | undefined = wantDebug ? {} : undefined;
+
+  const cacheKey = `v5|${category}|${neteaseId}|${url}|${title.slice(0, 40)}`;
+  const cached = !wantDebug ? articleCache.get(cacheKey) : undefined;
   if (cached && Date.now() < cached.expiresAt) {
     return NextResponse.json(cached.payload, {
       headers: { "Cache-Control": "public, s-maxage=900, stale-while-revalidate=1800" },
@@ -649,8 +687,10 @@ export async function GET(req: NextRequest) {
     const targetUrl = isGNews
       ? await resolveGoogleNewsUrl(safeTarget.toString())
       : safeTarget.toString();
+    if (debugInfo) debugInfo.resolvedTargetUrl = targetUrl;
     if (!targetUrl) return null;
     const html = await fetchHtmlWithCharset(targetUrl);
+    if (debugInfo) debugInfo.targetHtmlLen = html?.length ?? 0;
     if (!html) return null;
     const extracted = extractArticleFromHtml(html, targetUrl, title);
     return extracted.paragraphs.length >= 2 ? extracted : null;
@@ -687,7 +727,7 @@ export async function GET(req: NextRequest) {
   }
   // 3. Weibo hot search topic -> related news coverage + full article body + AI event digest
   else if (category === "weibo" && title) {
-    const related = await fetchRelatedStories(title);
+    const related = await fetchRelatedStories(title, debugInfo);
     const headlines = related
       .map((r) =>
         r.summary
@@ -721,9 +761,7 @@ export async function GET(req: NextRequest) {
         ? extractedBody.paragraphs
         : snippetParagraphs.length > 0
           ? snippetParagraphs
-          : summary
-            ? [summary]
-            : [];
+          : [];
 
     payload = {
       ok: true,
@@ -732,13 +770,14 @@ export async function GET(req: NextRequest) {
       images: extractedBody?.images ?? [],
       relatedStories: related,
       eventDigest,
+      ...(debugInfo ? { debugInfo } : {}),
     };
   }
   // 4. Tech / Economy / Movies / general article URL extraction (try primary first to avoid extra search calls)
   else {
     const primaryExtracted = url ? await extractReadableFromUrl(url) : null;
     const related =
-      !primaryExtracted && title ? await fetchRelatedStories(title) : [];
+      !primaryExtracted && title ? await fetchRelatedStories(title, debugInfo) : [];
 
     const extracted =
       primaryExtracted ||
