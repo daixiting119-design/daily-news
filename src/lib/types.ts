@@ -57,7 +57,7 @@ export interface GlobalHotPostItem {
   originalTitle: string;
   plainSummary: string;
   subreddit?: string;
-  platform: "Reddit" | "Hacker News";
+  platform: "Bluesky" | "Reddit" | "Hacker News";
   points: number;
   commentCount: number;
   author: string;

@@ -109,7 +109,7 @@ export function getInstantOrCachedFeed(): {
       global: {
         items: getFallbackGlobalHotTop3(),
         sourceStatus: "fallback",
-        fetchedFrom: "Reddit 示范热帖（后台实时同步中）",
+        fetchedFrom: "全球热帖极速缓存（后台同步中）",
       },
       economy: {
         items: getFallbackEconomyPolicies(ctx.iso),

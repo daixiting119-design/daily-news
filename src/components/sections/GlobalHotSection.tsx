@@ -47,12 +47,14 @@ export function GlobalHotSection({
     setShowOriginalMap((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
+  const activePlatform = top3[0]?.platform === "Reddit" ? "Reddit" : "Bluesky";
+
   return (
     <section>
       <SectionHeader
         title="全球热帖"
-        ruleBadge="Reddit 前三帖 + 前三神评"
-        subtitle="聚焦 Reddit 全站今日最热 3 条话题（含社会、冷知识、科技与日常讨论），附中文译编"
+        ruleBadge={`${activePlatform} 前三帖 + 前三神评`}
+        subtitle={`聚焦 ${activePlatform} 全球当日最热 3 条公共讨论，附中文译编与中英对照切换`}
         sourceStatus={sourceStatus}
         fetchedFrom={fetchedFrom}
         onViewAll={compact ? onViewAll : undefined}

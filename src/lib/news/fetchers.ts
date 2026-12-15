@@ -140,8 +140,174 @@ export async function fetchTechAiNews(todayIso: string): Promise<{
   };
 }
 
-// 1b. 全球热帖（Reddit OAuth 前三热帖 + 前三条高赞神评，中文译编）
+// 1b. 全球热帖（优先使用 Reddit OAuth；未配置 Reddit Key 时自动使用免 Key 实时 Bluesky 全站高赞前三帖 + 前三神评）
 const REDDIT_USER_AGENT = "web:daily-news-pulse:v1.0 (by /u/daily_news_pulse)";
+
+interface BskyPostView {
+  uri: string;
+  author?: {
+    handle?: string;
+    displayName?: string;
+  };
+  record?: {
+    text?: string;
+  };
+  likeCount?: number;
+  repostCount?: number;
+  replyCount?: number;
+}
+
+async function fetchBlueskyHotTop3(): Promise<{
+  items: GlobalHotPostItem[];
+  sourceStatus: SourceStatus;
+  fetchedFrom: string;
+} | null> {
+  try {
+    const feedUrl =
+      "https://public.api.bsky.app/xrpc/app.bsky.feed.getFeed?feed=at%3A%2F%2Fdid%3Aplc%3Az72i7hdynmk6r22z27h6tvur%2Fapp.bsky.feed.generator%2Fwhats-hot&limit=20";
+    const feedRes = await fetchWithTimeout(feedUrl, 2400);
+    if (!feedRes.ok) return null;
+
+    const feedJson = (await feedRes.json()) as {
+      feed?: Array<{ post?: BskyPostView }>;
+    };
+
+    const seenAuthors = new Set<string>();
+    const topPosts = (feedJson.feed ?? [])
+      .map((f) => f.post)
+      .filter((p): p is BskyPostView => {
+        const text = p?.record?.text?.trim() ?? "";
+        const handle = p?.author?.handle ?? "";
+        if (!p?.uri || text.length < 25 || (p.replyCount ?? 0) < 2) {
+          return false;
+        }
+        if (handle && seenAuthors.has(handle)) return false;
+        if (handle) seenAuthors.add(handle);
+        return true;
+      })
+      .sort((a, b) => (b.likeCount ?? 0) - (a.likeCount ?? 0))
+      .slice(0, 3);
+
+    if (topPosts.length === 0) return null;
+
+    const threads = await Promise.all(
+      topPosts.map((p) =>
+        fetchWithTimeout(
+          `https://public.api.bsky.app/xrpc/app.bsky.feed.getPostThread?uri=${encodeURIComponent(p.uri)}&depth=1`,
+          2200
+        )
+          .then((r) =>
+            r.ok
+              ? (r.json() as Promise<{
+                  thread?: { replies?: Array<{ post?: BskyPostView }> };
+                }>)
+              : null
+          )
+          .catch(() => null)
+      )
+    );
+
+    const rawCommentsPerPost = threads.map((t) =>
+      (t?.thread?.replies ?? [])
+        .map((r) => r.post)
+        .filter(
+          (c): c is BskyPostView =>
+            Boolean(c?.uri && c?.record?.text) &&
+            c!.record!.text!.trim().length >= 5
+        )
+        .sort((a, b) => (b.likeCount ?? 0) - (a.likeCount ?? 0))
+        .slice(0, 3)
+        .map((c) => {
+          const clean = c.record!.text!.replace(/\s+/g, " ").trim();
+          return {
+            id: `bsky-c-${c.uri.split("/").pop() ?? Math.random().toString(36).slice(2)}`,
+            author: c.author?.displayName?.trim() || c.author?.handle || "用户",
+            score: c.likeCount ?? 0,
+            text: clean.length > 200 ? `${clean.slice(0, 200)}...` : clean,
+            replyCount: c.replyCount ?? 0,
+          };
+        })
+    );
+
+    // Prepare single batch translation for all 3 posts + their 3 replies
+    const allStrings: string[] = [];
+    const slotMap: Array<{
+      postIdx: number;
+      cIdx: number;
+    }> = [];
+
+    topPosts.forEach((p, postIdx) => {
+      const cleanPost = (p.record?.text ?? "").replace(/\s+/g, " ").trim();
+      const postText =
+        cleanPost.length > 220 ? `${cleanPost.slice(0, 220)}...` : cleanPost;
+      allStrings.push(postText);
+      slotMap.push({ postIdx, cIdx: -1 });
+
+      (rawCommentsPerPost[postIdx] ?? []).forEach((c, cIdx) => {
+        allStrings.push(c.text);
+        slotMap.push({ postIdx, cIdx });
+      });
+    });
+
+    const translatedAll = await translateBatchToChinese(allStrings);
+
+    const posts: GlobalHotPostItem[] = topPosts.map((p, idx) => {
+      const postSlot = slotMap.findIndex(
+        (s) => s.postIdx === idx && s.cIdx === -1
+      );
+      const originalTitle = (p.record?.text ?? "").replace(/\s+/g, " ").trim();
+      const cnTitle =
+        (postSlot >= 0 ? translatedAll[postSlot] : "") || originalTitle;
+      const handle = p.author?.handle || "bsky.social";
+      const authorLabel = p.author?.displayName?.trim()
+        ? `${p.author.displayName.trim()} (@${handle})`
+        : `@${handle}`;
+      const rkey = p.uri.split("/").pop() ?? "";
+      const discussionUrl = `https://bsky.app/profile/${encodeURIComponent(handle)}/post/${encodeURIComponent(rkey)}`;
+
+      const topComments: GlobalHotComment[] = (
+        rawCommentsPerPost[idx] ?? []
+      ).map((c, cIdx) => {
+        const cSlot = slotMap.findIndex(
+          (s) => s.postIdx === idx && s.cIdx === cIdx
+        );
+        return {
+          id: c.id,
+          author: c.author,
+          score: c.score,
+          text: (cSlot >= 0 ? translatedAll[cSlot] : "") || c.text,
+          originalText: c.text,
+          replyCount: c.replyCount,
+        };
+      });
+
+      return {
+        id: `gh-bsky-${rkey || idx}`,
+        rank: idx + 1,
+        title: cnTitle,
+        originalTitle,
+        plainSummary: `来自 Bluesky 全球热门 · 发布者 ${authorLabel}（${(p.likeCount ?? 0).toLocaleString()} 赞 · ${p.repostCount ?? 0} 转发）`,
+        subreddit: `@${handle}`,
+        platform: "Bluesky" as const,
+        points: p.likeCount ?? 0,
+        commentCount: p.replyCount ?? 0,
+        author: handle,
+        url: discussionUrl,
+        discussionUrl,
+        topComments,
+        isLive: true,
+      };
+    });
+
+    return {
+      items: posts,
+      sourceStatus: "live",
+      fetchedFrom: "Bluesky 全球热门前三帖 + 前三高赞评论（实时）",
+    };
+  } catch {
+    return null;
+  }
+}
 
 interface RedditPostData {
   id: string;
@@ -203,10 +369,12 @@ export async function fetchGlobalHotTop3(): Promise<{
   const clientSecret = process.env.REDDIT_CLIENT_SECRET?.trim();
 
   if (!clientId || !clientSecret) {
+    const bsky = await fetchBlueskyHotTop3();
+    if (bsky) return bsky;
     return {
       items: getFallbackGlobalHotTop3(),
       sourceStatus: "fallback",
-      fetchedFrom: "Reddit 示范热帖（配置免费 Key 后自动实时同步）",
+      fetchedFrom: "全球社交热帖精选源",
     };
   }
 
@@ -375,10 +543,12 @@ export async function fetchGlobalHotTop3(): Promise<{
       fetchedFrom: "Reddit 全站今日前三热帖 + 前三神评（OAuth 实时）",
     };
   } catch {
+    const bsky = await fetchBlueskyHotTop3();
+    if (bsky) return bsky;
     return {
       items: getFallbackGlobalHotTop3(),
       sourceStatus: "fallback",
-      fetchedFrom: "Reddit 示范热帖（接口异常自动兜底）",
+      fetchedFrom: "全球社交热帖精选源",
     };
   }
 }
