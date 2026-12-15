@@ -40,12 +40,13 @@ export function findItemInFeed(
         "tech",
         "weibo",
         "global",
+        "videos",
         "economy",
         "music",
         "movies",
         "aesthetics",
       ]
-    : ["tech", "weibo", "global", "economy", "music", "movies", "aesthetics"];
+    : ["tech", "weibo", "global", "videos", "economy", "music", "movies", "aesthetics"];
 
   const visited = new Set<NewsCategoryId>();
   for (const cat of searchOrder) {
@@ -61,6 +62,9 @@ export function findItemInFeed(
     } else if (cat === "global") {
       const hit = feed.categories.global.items.find((x) => x.id === id);
       if (hit) return { category: "global", categoryLabel: "全球热帖", item: hit };
+    } else if (cat === "videos") {
+      const hit = feed.categories.videos?.items.find((x) => x.id === id);
+      if (hit) return { category: "videos", categoryLabel: "全球热门视频", item: hit };
     } else if (cat === "economy") {
       const hit = feed.categories.economy.items.find((x) => x.id === id);
       if (hit) return { category: "economy", categoryLabel: "国内经济", item: hit };

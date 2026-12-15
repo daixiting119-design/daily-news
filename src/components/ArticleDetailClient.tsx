@@ -26,6 +26,7 @@ import {
   EconomyPolicyItem,
   GlobalHotComment,
   GlobalHotPostItem,
+  GlobalVideoItem,
   MovieMediaItem,
   MusicReleaseItem,
   NewsCategoryId,
@@ -72,6 +73,7 @@ const CATEGORY_LABELS: Record<NewsCategoryId, string> = {
   tech: "科技前沿",
   weibo: "微博热搜",
   global: "全球热帖",
+  videos: "全球热门视频",
   economy: "国内经济",
   music: "音乐新声",
   movies: "当月影视",
@@ -164,9 +166,16 @@ export function ArticleDetailClient({
 
   const activeCategory: NewsCategoryId =
     found?.category ||
-    ((["tech", "weibo", "global", "economy", "music", "movies", "aesthetics"].includes(
-      categoryParam
-    )
+    (([
+      "tech",
+      "weibo",
+      "global",
+      "videos",
+      "economy",
+      "music",
+      "movies",
+      "aesthetics",
+    ].includes(categoryParam)
       ? categoryParam
       : "tech") as NewsCategoryId);
 
@@ -174,6 +183,7 @@ export function ArticleDetailClient({
     | TechNewsItem
     | WeiboHotItem
     | GlobalHotPostItem
+    | GlobalVideoItem
     | EconomyPolicyItem
     | MusicReleaseItem
     | MovieMediaItem
@@ -186,11 +196,13 @@ export function ArticleDetailClient({
   const resolvedUrl =
     (item && "discussionUrl" in item
       ? item.discussionUrl
-      : item && "sourceUrl" in item
-        ? item.sourceUrl
-        : item && "url" in item
-          ? item.url
-          : "") || urlParam;
+      : item && "relatedNewsUrl" in item && item.relatedNewsUrl
+        ? item.relatedNewsUrl
+        : item && "sourceUrl" in item
+          ? item.sourceUrl
+          : item && "url" in item
+            ? item.url
+            : "") || urlParam;
   const resolvedSource =
     (item && "source" in item
       ? item.source
@@ -231,7 +243,10 @@ export function ArticleDetailClient({
     const params = new URLSearchParams({
       c: activeCategory,
       id: idParam,
-      title: resolvedTitle,
+      title:
+        activeCategory === "videos" && item && "trendKeyword" in item
+          ? item.trendKeyword || resolvedTitle
+          : resolvedTitle,
     });
     if (resolvedUrl) params.set("url", resolvedUrl);
     if (resolvedSummary) params.set("summary", resolvedSummary.slice(0, 260));
@@ -422,6 +437,21 @@ export function ArticleDetailClient({
           }),
         }));
     }
+    if (activeCategory === "videos") {
+      return (feed.categories.videos?.items ?? [])
+        .filter((x) => x.id !== idParam)
+        .slice(0, 4)
+        .map((x) => ({
+          id: x.id,
+          title: x.title,
+          meta: `${x.trendKeyword} · ${x.viewCount}`,
+          href: buildArticleDetailHref("videos", x.id, {
+            title: x.title,
+            url: x.relatedNewsUrl || x.url,
+            source: x.source,
+          }),
+        }));
+    }
     if (activeCategory === "economy") {
       return feed.categories.economy.items
         .filter((x) => x.id !== idParam)
@@ -458,6 +488,7 @@ export function ArticleDetailClient({
   const techItem = activeCategory === "tech" && item && "commentary" in item ? (item as TechNewsItem) : null;
   const weiboItem = activeCategory === "weibo" && item && "heat" in item ? (item as WeiboHotItem) : null;
   const globalItem = activeCategory === "global" && item && "topComments" in item ? (item as GlobalHotPostItem) : null;
+  const videoItem = activeCategory === "videos" && item && "videoId" in item ? (item as GlobalVideoItem) : null;
   const econItem = activeCategory === "economy" && item && "authority" in item ? (item as EconomyPolicyItem) : null;
   const movieItem = activeCategory === "movies" && item && "doubanScore" in item ? (item as MovieMediaItem) : null;
   const musicItem = activeCategory === "music" && item && "artist" in item ? (item as MusicReleaseItem) : null;
@@ -634,7 +665,7 @@ export function ArticleDetailClient({
           </section>
         )}
 
-        {globalItem?.plainSummary && (
+          {globalItem?.plainSummary && (
           <section className="mt-6 border-l-2 border-[#c8102e] bg-slate-50 px-4 py-3.5 dark:bg-slate-900/70">
             <h2 className="text-xs font-bold tracking-wider text-[#c8102e] uppercase dark:text-red-400">
               帖子信息与导读
@@ -642,6 +673,43 @@ export function ArticleDetailClient({
             <p className="mt-1.5 text-sm leading-relaxed text-slate-800 dark:text-slate-200">
               {globalItem.plainSummary}
             </p>
+          </section>
+        )}
+
+        {videoItem && (
+          <section className="mt-6 space-y-4">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="bg-slate-900 px-2 py-0.5 font-semibold text-white dark:bg-slate-200 dark:text-slate-950">
+                {videoItem.trendRegion}
+              </span>
+              <span className="border border-[#c8102e] px-2 py-0.5 font-semibold text-[#c8102e] dark:text-red-400">
+                热搜关键词：{videoItem.trendKeyword} · {videoItem.searchHeat}
+              </span>
+              <span className="font-mono text-slate-500">
+                {videoItem.channel} · {videoItem.viewCount} · {videoItem.duration}
+              </span>
+            </div>
+
+            <div className="aspect-video w-full overflow-hidden border border-slate-200 bg-black dark:border-slate-800">
+              <iframe
+                className="h-full w-full"
+                src={`https://www.youtube.com/embed/${videoItem.videoId}`}
+                title={videoItem.title}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                allowFullScreen
+              />
+            </div>
+
+            {videoItem.highlightSummary && (
+              <div className="border-l-2 border-[#c8102e] bg-slate-50 px-4 py-3.5 dark:bg-slate-900/70">
+                <h2 className="text-xs font-bold tracking-wider text-[#c8102e] uppercase dark:text-red-400">
+                  视频与热词看点摘要
+                </h2>
+                <p className="mt-1.5 text-sm leading-relaxed text-slate-800 dark:text-slate-200">
+                  {videoItem.highlightSummary}
+                </p>
+              </div>
+            )}
           </section>
         )}
 

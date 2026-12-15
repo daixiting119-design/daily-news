@@ -2,6 +2,7 @@ import { DailyFeedPayload } from "../types";
 import {
   getFallbackEconomyPolicies,
   getFallbackGlobalHotTop3,
+  getFallbackGlobalVideos,
   getFallbackMoviesByType,
   getFallbackMusicReleases,
   getFallbackTechNews,
@@ -16,6 +17,7 @@ import {
   fetchWeiboHotTop10,
 } from "./fetchers";
 import { getDailyPainting } from "./paintings";
+import { fetchGlobalTrendingVideos } from "./videosFetcher";
 
 interface CachedEntry {
   payload: DailyFeedPayload;
@@ -111,6 +113,11 @@ export function getInstantOrCachedFeed(): {
         sourceStatus: "fallback",
         fetchedFrom: "全球热帖极速缓存（后台同步中）",
       },
+      videos: {
+        items: getFallbackGlobalVideos(),
+        sourceStatus: "fallback",
+        fetchedFrom: "YouTube + Google 热搜极速缓存",
+      },
       economy: {
         items: getFallbackEconomyPolicies(ctx.iso),
         sourceStatus: "fallback",
@@ -145,10 +152,11 @@ export async function getDailyFeed(forceRefresh = false): Promise<DailyFeedPaylo
 
   const ctx = getChinaDateContext();
 
-  const [tech, weibo, global, economy, music, movies] = await Promise.all([
+  const [tech, weibo, global, videos, economy, music, movies] = await Promise.all([
     fetchTechAiNews(ctx.iso),
     fetchWeiboHotTop10(ctx.iso),
     fetchGlobalHotTop3(),
+    fetchGlobalTrendingVideos(),
     fetchEconomyPolicyNews(ctx.iso),
     fetchMusicNewReleases(ctx.date, ctx.year),
     fetchMoviesDoubanTop5(ctx.year, ctx.monthSlug),
@@ -160,6 +168,7 @@ export async function getDailyFeed(forceRefresh = false): Promise<DailyFeedPaylo
     tech.sourceStatus,
     weibo.sourceStatus,
     global.sourceStatus,
+    videos.sourceStatus,
     economy.sourceStatus,
     music.sourceStatus,
     movies.sourceStatus,
@@ -178,6 +187,7 @@ export async function getDailyFeed(forceRefresh = false): Promise<DailyFeedPaylo
       tech,
       weibo,
       global,
+      videos,
       economy,
       music,
       movies,
@@ -223,6 +233,12 @@ export function buildDailyDigestMarkdown(feed: DailyFeedPayload): string {
       `${post.rank}. ${post.title}（${post.points} 赞 · ${post.commentCount} 评论）`,
       ...post.topComments.slice(0, 3).map((c) => `   - @${c.author}：${c.text}`),
     ]),
+    "",
+    "## 全球热门视频 · YouTube + Google 热搜",
+    ...feed.categories.videos.items.slice(0, 6).map(
+      (v) =>
+        `${v.rank}. ${v.title}（热词：${v.trendKeyword} · ${v.viewCount}）\n   ${v.highlightSummary}`
+    ),
     "",
     "## 国内经济 · 重要文件",
     ...feed.categories.economy.items

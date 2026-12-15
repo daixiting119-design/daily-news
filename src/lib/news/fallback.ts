@@ -1,6 +1,7 @@
 import {
   EconomyPolicyItem,
   GlobalHotPostItem,
+  GlobalVideoItem,
   MovieMediaItem,
   MusicReleaseItem,
   TechNewsItem,
@@ -651,4 +652,49 @@ export function getFallbackMoviesByType(monthSlug: string): {
   ];
 
   return { 电影: movies, 电视剧: tv, 动漫: anime };
+}
+
+export function getFallbackGlobalVideos(): GlobalVideoItem[] {
+  return [
+    {
+      id: "vid-fb-1",
+      rank: 1,
+      title: "《GTA 6》最新动向与发售窗口猜测引发全网围观",
+      originalTitle: "GTA 6 Official Trailer & Release Window Buzz",
+      trendKeyword: "GTA 6",
+      trendRegion: "Google 全球趋势 · US/GB",
+      searchHeat: "1000+ 搜索飙升",
+      videoId: "QdBZY2fkU-0",
+      channel: "Rockstar Games",
+      viewCount: "2.3亿次观看",
+      duration: "01:31",
+      publishedTime: "近期热点",
+      thumbnailUrl: "https://i.ytimg.com/vi/QdBZY2fkU-0/hqdefault.jpg",
+      highlightSummary:
+        "看点摘要：围绕游戏发售时间与新情报的讨论持续占据欧美搜索热榜，相关解析与预告视频在 YouTube 播放量居高不下。",
+      source: "YouTube 热门 + Google 热搜",
+      url: "https://www.youtube.com/watch?v=QdBZY2fkU-0",
+      isLive: false,
+    },
+    {
+      id: "vid-fb-2",
+      rank: 2,
+      title: "全球气候与极端降雪预警成欧美热搜焦点",
+      originalTitle: "Major Winter Snowstorm & Forecast Update",
+      trendKeyword: "snow weather forecast",
+      trendRegion: "Google 全球趋势 · US",
+      searchHeat: "1000+ 搜索飙升",
+      videoId: "Y2fUMJQQCYY",
+      channel: "WNEM TV5",
+      viewCount: "实时热播",
+      duration: "13:20",
+      publishedTime: "今日更新",
+      thumbnailUrl: "https://i.ytimg.com/vi/Y2fUMJQQCYY/hqdefault.jpg",
+      highlightSummary:
+        "看点摘要：多地强降雪与寒潮出行预警推高气象搜索量，当地新闻频道发布的实时降雪预报视频成为民众关注重点。",
+      source: "YouTube 新闻 + Google 热搜",
+      url: "https://www.youtube.com/watch?v=Y2fUMJQQCYY",
+      isLive: false,
+    },
+  ];
 }

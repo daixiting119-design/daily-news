@@ -24,6 +24,7 @@ import {
 } from "@/lib/detail";
 import {
   DailyFeedPayload,
+  GlobalVideoItem,
   MusicReleaseItem,
   NewsCategoryId,
 } from "@/lib/types";
@@ -31,6 +32,7 @@ import { DailyDigestModal } from "./DailyDigestModal";
 import { AestheticsSection } from "./sections/AestheticsSection";
 import { EconomyPolicySection } from "./sections/EconomyPolicySection";
 import { GlobalHotSection } from "./sections/GlobalHotSection";
+import { GlobalVideosSection } from "./sections/GlobalVideosSection";
 import { MoviesDoubanSection } from "./sections/MoviesDoubanSection";
 import { MusicReleasesSection } from "./sections/MusicReleasesSection";
 import { TechAiSection } from "./sections/TechAiSection";
@@ -98,6 +100,7 @@ export function NewsDashboard({
           const cached = JSON.parse(cachedRaw) as DailyFeedPayload;
           if (
             cached?.categories &&
+            cached.categories.videos &&
             cached.date === initialFeed.date &&
             cached.liveCategoriesCount >= initialFeed.liveCategoriesCount
           ) {
@@ -518,6 +521,38 @@ export function NewsDashboard({
     );
   }, [feed.categories.global.items, translatedGlobal, q]);
 
+  const filteredVideos = useMemo(() => {
+    const list = feed.categories.videos?.items ?? [];
+    if (!q) return list;
+    return list.filter((v) =>
+      `${v.title} ${v.originalTitle} ${v.trendKeyword} ${v.highlightSummary} ${v.channel}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [feed.categories.videos, q]);
+
+  const handlePlayVideo = (video: GlobalVideoItem) => {
+    audioRef.current?.pause();
+    setIsPlaying(false);
+    setNeteaseEmbedId(null);
+    setPlayerMode("youtube");
+    setYoutubeVideoId(video.videoId);
+    setPlayerSourceLabel(`${video.source} · ${video.viewCount}`);
+    setCurrentTrack({
+      id: video.id,
+      title: video.title,
+      artist: video.channel,
+      releaseType: "新单曲",
+      summary: video.highlightSummary,
+      genre: "全球热门视频",
+      releaseDate: video.publishedTime,
+      source: video.source,
+      url: video.url,
+      isLive: video.isLive,
+      youtubeVideoId: video.videoId,
+    });
+  };
+
   const filteredWeibo = useMemo(() => {
     if (!q) return feed.categories.weibo.items;
     return feed.categories.weibo.items.filter((i) =>
@@ -648,7 +683,7 @@ export function NewsDashboard({
               />
               {syncingLive
                 ? "正在后台同步最新实时新闻..."
-                : `同步时间 ${updatedTimeStr}（${feed.liveCategoriesCount}/7 板块实时）`}
+                : `同步时间 ${updatedTimeStr}（${feed.liveCategoriesCount}/8 板块实时）`}
             </span>
           </div>
 
@@ -823,6 +858,21 @@ export function NewsDashboard({
               onViewAll={() => setActiveTab("global")}
             />
 
+            {/* Row 2b: Global Trending Videos (YouTube + Google Trends) */}
+            <GlobalVideosSection
+              items={filteredVideos}
+              sourceStatus={feed.categories.videos?.sourceStatus ?? "fallback"}
+              fetchedFrom={
+                feed.categories.videos?.fetchedFrom ?? "YouTube + Google 热搜"
+              }
+              compact
+              playingVideoId={playerMode === "youtube" ? youtubeVideoId : null}
+              onPlayVideo={handlePlayVideo}
+              bookmarks={bookmarkIds}
+              onToggleBookmark={toggleBookmark}
+              onViewAll={() => setActiveTab("videos")}
+            />
+
             {/* Row 3: Domestic Economy Policy Documents */}
             <EconomyPolicySection
               items={filteredEco}
@@ -899,6 +949,20 @@ export function NewsDashboard({
             items={filteredGlobal}
             sourceStatus={feed.categories.global.sourceStatus}
             fetchedFrom={feed.categories.global.fetchedFrom}
+            bookmarks={bookmarkIds}
+            onToggleBookmark={toggleBookmark}
+          />
+        )}
+
+        {activeTab === "videos" && (
+          <GlobalVideosSection
+            items={filteredVideos}
+            sourceStatus={feed.categories.videos?.sourceStatus ?? "fallback"}
+            fetchedFrom={
+              feed.categories.videos?.fetchedFrom ?? "YouTube + Google 热搜"
+            }
+            playingVideoId={playerMode === "youtube" ? youtubeVideoId : null}
+            onPlayVideo={handlePlayVideo}
             bookmarks={bookmarkIds}
             onToggleBookmark={toggleBookmark}
           />
@@ -998,19 +1062,21 @@ export function NewsDashboard({
                       </div>
                       <Link
                         href={buildArticleDetailHref(
-                          item.id.startsWith("weibo-")
+                          item.id.startsWith("wb-") || item.id.startsWith("weibo-")
                             ? "weibo"
                             : item.id.startsWith("gh-")
                               ? "global"
-                              : item.id.startsWith("econ-")
-                                ? "economy"
-                                : item.id.startsWith("music-")
-                                  ? "music"
-                                  : item.id.startsWith("movie-")
-                                    ? "movies"
-                                    : item.id.startsWith("art-")
-                                      ? "aesthetics"
-                                      : "tech",
+                              : item.id.startsWith("vid-")
+                                ? "videos"
+                                : item.id.startsWith("eco-") || item.id.startsWith("econ-")
+                                  ? "economy"
+                                  : item.id.startsWith("music-")
+                                    ? "music"
+                                    : item.id.startsWith("movie-") || item.id.startsWith("an-") || item.id.startsWith("tv-")
+                                      ? "movies"
+                                      : item.id.startsWith("art-")
+                                        ? "aesthetics"
+                                        : "tech",
                           item.id,
                           {
                             title: item.title,
@@ -1026,19 +1092,21 @@ export function NewsDashboard({
                     <div className="flex shrink-0 items-center gap-2">
                       <Link
                         href={buildArticleDetailHref(
-                          item.id.startsWith("weibo-")
+                          item.id.startsWith("wb-") || item.id.startsWith("weibo-")
                             ? "weibo"
                             : item.id.startsWith("gh-")
                               ? "global"
-                              : item.id.startsWith("econ-")
-                                ? "economy"
-                                : item.id.startsWith("music-")
-                                  ? "music"
-                                  : item.id.startsWith("movie-")
-                                    ? "movies"
-                                    : item.id.startsWith("art-")
-                                      ? "aesthetics"
-                                      : "tech",
+                              : item.id.startsWith("vid-")
+                                ? "videos"
+                                : item.id.startsWith("eco-") || item.id.startsWith("econ-")
+                                  ? "economy"
+                                  : item.id.startsWith("music-")
+                                    ? "music"
+                                    : item.id.startsWith("movie-") || item.id.startsWith("an-") || item.id.startsWith("tv-")
+                                      ? "movies"
+                                      : item.id.startsWith("art-")
+                                        ? "aesthetics"
+                                        : "tech",
                           item.id,
                           {
                             title: item.title,
@@ -1071,7 +1139,7 @@ export function NewsDashboard({
       <footer className="mx-auto mt-14 max-w-7xl border-t border-slate-200 px-4 pt-6 text-center text-xs text-slate-400 dark:border-slate-800 sm:px-6 lg:px-8">
         <p>每日速递 · DAILY PULSE — 运行于 Cloudflare Workers</p>
         <p className="mt-1">
-          科技前沿（中文简评） · 微博热搜前十 · 全球热帖前三 · 国内经济文件 · 音乐新歌试听 · 当月新上映豆瓣前五 · 审美积累每日名画
+          科技前沿（中文简评） · 微博热搜前十 · 全球热帖前三 · 全球热门视频（YouTube + Google 热搜） · 国内经济文件 · 音乐新歌完整版 · 当月新上映豆瓣前五 · 审美积累每日名画
         </p>
       </footer>
 

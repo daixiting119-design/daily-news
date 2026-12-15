@@ -2,6 +2,7 @@ export type NewsCategoryId =
   | "tech"
   | "weibo"
   | "global"
+  | "videos"
   | "economy"
   | "music"
   | "movies"
@@ -38,6 +39,28 @@ export interface WeiboHotItem {
   source: string;
   url: string;
   publishedAt: string;
+  isLive: boolean;
+}
+
+export interface GlobalVideoItem {
+  id: string;
+  rank: number;
+  title: string;
+  originalTitle: string;
+  trendKeyword: string;
+  trendRegion: string;
+  searchHeat: string;
+  videoId: string;
+  channel: string;
+  viewCount: string;
+  duration: string;
+  publishedTime: string;
+  thumbnailUrl: string;
+  highlightSummary: string;
+  relatedNewsTitle?: string;
+  relatedNewsUrl?: string;
+  source: string;
+  url: string;
   isLive: boolean;
 }
 
@@ -154,6 +177,11 @@ export interface DailyFeedPayload {
     };
     global: {
       items: GlobalHotPostItem[];
+      sourceStatus: SourceStatus;
+      fetchedFrom: string;
+    };
+    videos: {
+      items: GlobalVideoItem[];
       sourceStatus: SourceStatus;
       fetchedFrom: string;
     };

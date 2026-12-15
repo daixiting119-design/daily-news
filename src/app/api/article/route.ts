@@ -719,6 +719,9 @@ export async function GET(req: NextRequest) {
   const extractReadableFromUrl = async (rawTargetUrl: string) => {
     const safeTarget = isSafePublicHttpUrl(rawTargetUrl);
     if (!safeTarget) return null;
+    if (safeTarget.hostname.includes("youtube.com") || safeTarget.hostname === "youtu.be") {
+      return null;
+    }
     const isGNews =
       safeTarget.hostname === "news.google.com" &&
       safeTarget.pathname.includes("/articles/");
