@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useState } from "react";
-import { ArrowUpRight, Bookmark, ChevronDown, ChevronUp, Languages } from "lucide-react";
+import Link from "next/link";
+import { Bookmark, ChevronDown, ChevronRight, ChevronUp, Languages } from "lucide-react";
+import { buildArticleDetailHref } from "@/lib/detail";
 import { GlobalHotPostItem, SourceStatus } from "@/lib/types";
 import { SectionHeader } from "./SectionHeader";
 
@@ -90,14 +92,16 @@ export function GlobalHotSection({
                         </span>
                       </div>
 
-                      <a
-                        href={post.discussionUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
+                      <Link
+                        href={buildArticleDetailHref("global", post.id, {
+                          title: post.title,
+                          url: post.discussionUrl,
+                          source: post.platform,
+                        })}
                         className="block text-[15px] font-bold leading-snug text-slate-950 transition-colors hover:text-[#c8102e] dark:text-white dark:hover:text-red-400"
                       >
                         {showOriginal ? post.originalTitle : post.title}
-                      </a>
+                      </Link>
 
                       {post.plainSummary && (
                         <p className="mt-1.5 border-l-2 border-[#c8102e] bg-slate-50 px-2.5 py-1.5 text-xs leading-relaxed text-slate-600 dark:bg-slate-900/60 dark:text-slate-300">
@@ -125,16 +129,18 @@ export function GlobalHotSection({
                       {showOriginal ? "看译文" : "原文"}
                     </button>
 
-                    <a
-                      href={post.discussionUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <Link
+                      href={buildArticleDetailHref("global", post.id, {
+                        title: post.title,
+                        url: post.discussionUrl,
+                        source: post.platform,
+                      })}
                       className="inline-flex items-center gap-0.5 text-slate-600 hover:text-[#c8102e] dark:text-slate-400"
-                      title="打开原帖讨论"
+                      title="站内查看全文与评论"
                     >
-                      原帖
-                      <ArrowUpRight className="h-3 w-3" />
-                    </a>
+                      详情
+                      <ChevronRight className="h-3 w-3" />
+                    </Link>
 
                     <button
                       type="button"

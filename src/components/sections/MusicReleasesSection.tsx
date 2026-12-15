@@ -1,7 +1,9 @@
 "use client";
 
 import React from "react";
-import { ArrowUpRight, Bookmark, Music2, Pause, Play, Volume2, Youtube } from "lucide-react";
+import Link from "next/link";
+import { Bookmark, ChevronRight, Music2, Pause, Play, Volume2, Youtube } from "lucide-react";
+import { buildArticleDetailHref } from "@/lib/detail";
 import { MusicReleaseItem, SourceStatus } from "@/lib/types";
 import { SectionHeader } from "./SectionHeader";
 
@@ -132,12 +134,17 @@ export function MusicReleasesSection({
                     </span>
                   </div>
 
-                  <p
-                    className="mt-1 truncate text-sm font-bold text-slate-950 dark:text-white"
+                  <Link
+                    href={buildArticleDetailHref("music", item.id, {
+                      title: `${item.artist} - ${item.title}`,
+                      url: item.url,
+                      source: item.source,
+                    })}
+                    className="mt-1 block truncate text-sm font-bold text-slate-950 transition-colors hover:text-[#c8102e] dark:text-white dark:hover:text-red-400"
                     title={item.title}
                   >
                     {item.title}
-                  </p>
+                  </Link>
                   <p className="truncate text-xs text-slate-500 dark:text-slate-400">
                     {item.artist}
                     {item.albumName && item.albumName !== item.title.replace(/[《》]/g, "")
@@ -178,15 +185,17 @@ export function MusicReleasesSection({
                     </div>
 
                     <div className="flex items-center gap-1.5">
-                      <a
-                        href={item.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
+                      <Link
+                        href={buildArticleDetailHref("music", item.id, {
+                          title: `${item.artist} - ${item.title}`,
+                          url: item.url,
+                          source: item.source,
+                        })}
                         className="text-slate-400 hover:text-[#c8102e]"
-                        title="在原平台打开"
+                        title="查看歌曲详情与歌词"
                       >
-                        <ArrowUpRight className="h-3.5 w-3.5" />
-                      </a>
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </Link>
                       <button
                         type="button"
                         onClick={() =>

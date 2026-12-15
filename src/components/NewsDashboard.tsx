@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
-  ArrowUpRight,
   Bookmark,
+  ChevronRight,
   Moon,
   Music2,
   Pause,
@@ -16,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { CATEGORY_LIST } from "@/lib/categories";
+import { buildArticleDetailHref, FEED_CACHE_KEY } from "@/lib/detail";
 import {
   DailyFeedPayload,
   MusicReleaseItem,
@@ -86,6 +88,15 @@ export function NewsDashboard({
       // ignore
     }
   }, []);
+
+  // Keep latest feed snapshot in sessionStorage for zero-latency detail page navigation
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(FEED_CACHE_KEY, JSON.stringify(feed));
+    } catch {
+      // ignore quota/private mode errors
+    }
+  }, [feed]);
 
   // Non-blocking background sync of live news when SSR served the instant baseline shell
   useEffect(() => {
@@ -909,24 +920,61 @@ export function NewsDashboard({
                         <span>·</span>
                         <span>{item.source}</span>
                       </div>
-                      <a
-                        href={item.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
+                      <Link
+                        href={buildArticleDetailHref(
+                          item.id.startsWith("weibo-")
+                            ? "weibo"
+                            : item.id.startsWith("gh-")
+                              ? "global"
+                              : item.id.startsWith("econ-")
+                                ? "economy"
+                                : item.id.startsWith("music-")
+                                  ? "music"
+                                  : item.id.startsWith("movie-")
+                                    ? "movies"
+                                    : item.id.startsWith("art-")
+                                      ? "aesthetics"
+                                      : "tech",
+                          item.id,
+                          {
+                            title: item.title,
+                            url: item.url,
+                            source: item.source,
+                          }
+                        )}
                         className="mt-1 block truncate text-sm font-semibold text-slate-900 hover:text-[#c8102e] dark:text-slate-100"
                       >
                         {item.title}
-                      </a>
+                      </Link>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
-                      <a
-                        href={item.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
+                      <Link
+                        href={buildArticleDetailHref(
+                          item.id.startsWith("weibo-")
+                            ? "weibo"
+                            : item.id.startsWith("gh-")
+                              ? "global"
+                              : item.id.startsWith("econ-")
+                                ? "economy"
+                                : item.id.startsWith("music-")
+                                  ? "music"
+                                  : item.id.startsWith("movie-")
+                                    ? "movies"
+                                    : item.id.startsWith("art-")
+                                      ? "aesthetics"
+                                      : "tech",
+                          item.id,
+                          {
+                            title: item.title,
+                            url: item.url,
+                            source: item.source,
+                          }
+                        )}
                         className="p-1 text-slate-400 hover:text-[#c8102e]"
+                        title="在站内查看详情"
                       >
-                        <ArrowUpRight className="h-4 w-4" />
-                      </a>
+                        <ChevronRight className="h-4 w-4" />
+                      </Link>
                       <button
                         type="button"
                         onClick={() => toggleBookmark(item)}

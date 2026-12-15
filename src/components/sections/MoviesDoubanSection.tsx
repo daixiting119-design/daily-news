@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useState } from "react";
-import { ArrowUpRight, Bookmark } from "lucide-react";
+import Link from "next/link";
+import { Bookmark, ChevronRight } from "lucide-react";
+import { buildArticleDetailHref } from "@/lib/detail";
 import { MediaSubType, MovieMediaItem, SourceStatus } from "@/lib/types";
 import { SectionHeader } from "./SectionHeader";
 
@@ -120,14 +122,16 @@ export function MoviesDoubanSection({
                     <span className="border border-slate-300 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300">
                       {item.mediaType}
                     </span>
-                    <a
-                      href={item.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <Link
+                      href={buildArticleDetailHref("movies", item.id, {
+                        title: item.title,
+                        url: item.url,
+                        source: "豆瓣评分榜",
+                      })}
                       className="text-[15px] font-bold text-slate-950 transition-colors group-hover:text-[#c8102e] dark:text-white dark:group-hover:text-red-400"
                     >
                       《{item.title}》
-                    </a>
+                    </Link>
                     <span className="text-[11px] text-slate-400">
                       {item.releaseMonth} · {item.directorOrStudio}
                     </span>
@@ -138,15 +142,17 @@ export function MoviesDoubanSection({
                 </div>
 
                 <div className="flex shrink-0 items-center gap-3 text-xs">
-                  <a
-                    href={item.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <Link
+                    href={buildArticleDetailHref("movies", item.id, {
+                      title: item.title,
+                      url: item.url,
+                      source: "豆瓣评分榜",
+                    })}
                     className="inline-flex items-center gap-0.5 font-medium text-slate-600 hover:text-[#c8102e] dark:text-slate-400"
                   >
-                    豆瓣
-                    <ArrowUpRight className="h-3.5 w-3.5" />
-                  </a>
+                    详情
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </Link>
                   <button
                     type="button"
                     onClick={() =>

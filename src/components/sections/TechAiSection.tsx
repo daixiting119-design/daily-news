@@ -1,7 +1,9 @@
 "use client";
 
 import React from "react";
-import { ArrowUpRight, Bookmark } from "lucide-react";
+import Link from "next/link";
+import { Bookmark, ChevronRight } from "lucide-react";
+import { buildArticleDetailHref } from "@/lib/detail";
 import { SourceStatus, TechNewsItem } from "@/lib/types";
 import { SectionHeader } from "./SectionHeader";
 
@@ -64,14 +66,16 @@ export function TechAiSection({
                 <span>{lead.source}</span>
               </div>
 
-              <a
-                href={lead.url}
-                target="_blank"
-                rel="noopener noreferrer"
+              <Link
+                href={buildArticleDetailHref("tech", lead.id, {
+                  title: lead.title,
+                  url: lead.url,
+                  source: lead.source,
+                })}
                 className="mt-1.5 block text-lg font-bold leading-snug text-slate-950 transition-colors group-hover:text-[#c8102e] dark:text-white dark:group-hover:text-red-400 sm:text-xl"
               >
                 {lead.title}
-              </a>
+              </Link>
 
               <p className="mt-2 line-clamp-2 text-[13px] leading-relaxed text-slate-600 dark:text-slate-400">
                 {lead.summary}
@@ -87,15 +91,17 @@ export function TechAiSection({
               )}
 
               <div className="mt-2.5 flex items-center justify-between text-xs">
-                <a
-                  href={lead.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <Link
+                  href={buildArticleDetailHref("tech", lead.id, {
+                    title: lead.title,
+                    url: lead.url,
+                    source: lead.source,
+                  })}
                   className="inline-flex items-center gap-1 font-medium text-slate-700 hover:text-[#c8102e] dark:text-slate-300"
                 >
                   阅读全文
-                  <ArrowUpRight className="h-3.5 w-3.5" />
-                </a>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </Link>
                 <button
                   type="button"
                   onClick={() =>
@@ -137,14 +143,16 @@ export function TechAiSection({
                     <span>·</span>
                     <span>{item.source}</span>
                   </div>
-                  <a
-                    href={item.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <Link
+                    href={buildArticleDetailHref("tech", item.id, {
+                      title: item.title,
+                      url: item.url,
+                      source: item.source,
+                    })}
                     className="mt-1 block text-[15px] font-semibold leading-snug text-slate-900 transition-colors group-hover:text-[#c8102e] dark:text-slate-100 dark:group-hover:text-red-400"
                   >
                     {item.title}
-                  </a>
+                  </Link>
                   {item.commentary && (
                     <p className="mt-1.5 border-l-2 border-slate-300 pl-2.5 text-xs leading-relaxed text-slate-600 dark:border-slate-700 dark:text-slate-400">
                       <span className="font-semibold text-slate-800 dark:text-slate-200">

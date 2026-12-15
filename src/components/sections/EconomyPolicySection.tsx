@@ -1,7 +1,9 @@
 "use client";
 
 import React from "react";
-import { ArrowUpRight, Bookmark } from "lucide-react";
+import Link from "next/link";
+import { Bookmark, ChevronRight } from "lucide-react";
+import { buildArticleDetailHref } from "@/lib/detail";
 import { EconomyPolicyItem, SourceStatus } from "@/lib/types";
 import { SectionHeader } from "./SectionHeader";
 
@@ -68,29 +70,33 @@ export function EconomyPolicySection({
                   <span className="text-slate-400">{item.source}</span>
                 </div>
 
-                <a
-                  href={item.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <Link
+                  href={buildArticleDetailHref("economy", item.id, {
+                    title: item.title,
+                    url: item.url,
+                    source: item.authority,
+                  })}
                   className="mt-2 block text-[15px] font-bold leading-snug text-slate-950 transition-colors group-hover:text-[#c8102e] dark:text-white dark:group-hover:text-red-400"
                 >
                   {item.title}
-                </a>
+                </Link>
 
                 <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
                   {item.summary}
                 </p>
 
                 <div className="mt-2.5 flex items-center justify-between text-xs">
-                  <a
-                    href={item.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <Link
+                    href={buildArticleDetailHref("economy", item.id, {
+                      title: item.title,
+                      url: item.url,
+                      source: item.authority,
+                    })}
                     className="inline-flex items-center gap-1 font-medium text-slate-700 hover:text-[#c8102e] dark:text-slate-300"
                   >
-                    查看原文
-                    <ArrowUpRight className="h-3.5 w-3.5" />
-                  </a>
+                    查看详情
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </Link>
                   <button
                     type="button"
                     onClick={() =>

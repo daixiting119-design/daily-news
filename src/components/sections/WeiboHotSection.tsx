@@ -1,7 +1,9 @@
 "use client";
 
 import React from "react";
-import { Bookmark, ExternalLink } from "lucide-react";
+import Link from "next/link";
+import { Bookmark, ChevronRight } from "lucide-react";
+import { buildArticleDetailHref } from "@/lib/detail";
 import { SourceStatus, WeiboHotItem } from "@/lib/types";
 import { SectionHeader } from "./SectionHeader";
 
@@ -79,15 +81,17 @@ export function WeiboHotSection({
 
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
-                    <a
-                      href={item.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <Link
+                      href={buildArticleDetailHref("weibo", item.id, {
+                        title: item.title,
+                        url: item.url,
+                        source: item.source,
+                      })}
                       className="truncate text-[14px] font-medium text-slate-900 transition-colors group-hover:text-[#c8102e] dark:text-slate-100 dark:group-hover:text-red-400"
                       title={item.title}
                     >
                       {item.title}
-                    </a>
+                    </Link>
                     {item.hotTag && (
                       <span
                         className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-sm text-[10px] font-bold ${
@@ -136,15 +140,17 @@ export function WeiboHotSection({
                     />
                   </button>
                   {!compact && (
-                    <a
-                      href={item.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <Link
+                      href={buildArticleDetailHref("weibo", item.id, {
+                        title: item.title,
+                        url: item.url,
+                        source: item.source,
+                      })}
                       className="p-1 text-slate-400 hover:text-[#c8102e]"
-                      title="打开微博"
+                      title="查看热搜详情"
                     >
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </Link>
                   )}
                 </div>
               </li>

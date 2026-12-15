@@ -1,7 +1,9 @@
 "use client";
 
 import React from "react";
-import { ArrowUpRight, Bookmark } from "lucide-react";
+import Link from "next/link";
+import { Bookmark, ChevronRight } from "lucide-react";
+import { buildArticleDetailHref } from "@/lib/detail";
 import { AestheticPaintingItem, SourceStatus } from "@/lib/types";
 import { SectionHeader } from "./SectionHeader";
 
@@ -62,9 +64,16 @@ export function AestheticsSection({
           <div>
             <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
               <div>
-                <h3 className="text-xl font-bold text-slate-950 dark:text-white sm:text-2xl">
+                <Link
+                  href={buildArticleDetailHref("aesthetics", painting.id, {
+                    title: painting.title,
+                    url: painting.sourceUrl,
+                    source: painting.museum,
+                  })}
+                  className="block text-xl font-bold text-slate-950 transition-colors hover:text-[#c8102e] dark:text-white dark:hover:text-red-400 sm:text-2xl"
+                >
                   {painting.title}
-                </h3>
+                </Link>
                 <p className="mt-1 text-xs font-medium text-slate-500 dark:text-slate-400">
                   {painting.artist} · {painting.year} · {painting.medium}
                 </p>
@@ -94,15 +103,17 @@ export function AestheticsSection({
           </div>
 
           <div className="mt-5 flex items-center justify-between border-t border-slate-200 pt-3 text-xs dark:border-slate-800">
-            <a
-              href={painting.sourceUrl}
-              target="_blank"
-              rel="noopener noreferrer"
+            <Link
+              href={buildArticleDetailHref("aesthetics", painting.id, {
+                title: painting.title,
+                url: painting.sourceUrl,
+                source: painting.museum,
+              })}
               className="inline-flex items-center gap-1 font-medium text-slate-700 hover:text-[#c8102e] dark:text-slate-300"
             >
-              查看馆藏高清档案
-              <ArrowUpRight className="h-3.5 w-3.5" />
-            </a>
+              进入名画高清赏析
+              <ChevronRight className="h-3.5 w-3.5" />
+            </Link>
 
             <button
               type="button"
