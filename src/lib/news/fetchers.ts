@@ -1081,7 +1081,10 @@ export async function fetchMusicNewReleases(
   };
 }
 
-// 5. 影视资讯（严格限定当月/当年新上映电影、电视剧、动漫，不要历史老片，按豆瓣评分前5）
+// 5. 影视资讯（严格限定当月新上映电影、电视剧、动漫，排除往月与历史老片，按评分前5）
+const MOBILE_SAFARI_UA =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
+
 interface DoubanSubject {
   id: string;
   title: string;
@@ -1091,17 +1094,65 @@ interface DoubanSubject {
   is_new?: boolean;
   directors?: string[];
   episodes_info?: string;
+  pubdate?: string[];
+  genres?: string[];
+  summary?: string;
+  releaseMonthMatched?: boolean;
+  needsDateVerify?: boolean;
+}
+
+function isPubdateInTargetMonth(
+  pubdates: string[] | string | undefined,
+  year: string,
+  monthSlug: string,
+  todayDate: string
+): boolean {
+  if (!pubdates) return false;
+  const list = Array.isArray(pubdates) ? pubdates : [pubdates];
+  const monthNum = Number.parseInt(monthSlug.split("-")[1] || "0", 10);
+  if (!monthNum) return false;
+
+  const fullMonthRe = new RegExp(`(${year})[-/.]0?${monthNum}(?:[-/.](\\d{1,2}))?`);
+  const shortMonthRe = new RegExp(`^0?${monthNum}\\.(\\d{1,2})\\b`);
+
+  for (const raw of list) {
+    const s = String(raw || "").trim();
+    if (!s) continue;
+    const full = s.match(fullMonthRe);
+    if (full) {
+      const day = full[2] ? full[2].padStart(2, "0") : "01";
+      const ymd = `${monthSlug}-${day}`;
+      if (!todayDate || ymd <= todayDate) {
+        return true;
+      }
+      continue;
+    }
+    const short = s.match(shortMonthRe);
+    if (short) {
+      const day = short[1].padStart(2, "0");
+      const ymd = `${monthSlug}-${day}`;
+      if (!todayDate || ymd <= todayDate) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 async function fetchDoubanRexxarCollection(
   collectionSlug: string,
-  year: string
+  year: string,
+  monthSlug: string,
+  todayDate: string
 ): Promise<DoubanSubject[]> {
   try {
     const res = await fetchWithTimeout(
       `https://m.douban.com/rexxar/api/v2/subject_collection/${collectionSlug}/items?start=0&count=24`,
-      2400,
-      { Referer: "https://m.douban.com/" }
+      2600,
+      {
+        "User-Agent": MOBILE_SAFARI_UA,
+        Referer: "https://m.douban.com/",
+      }
     );
     if (!res.ok) return [];
     const json = (await res.json()) as {
@@ -1109,6 +1160,8 @@ async function fetchDoubanRexxarCollection(
         id?: string;
         title?: string;
         year?: string;
+        pubdate?: string | string[];
+        release_date?: string;
         card_subtitle?: string;
         url?: string;
         cover?: { url?: string };
@@ -1122,6 +1175,19 @@ async function fetchDoubanRexxarCollection(
       const itemYear = String(item?.year || item?.card_subtitle || "");
       if (!item?.id || !item?.title || rateVal <= 0) continue;
       if (itemYear && !itemYear.includes(year)) continue;
+
+      const rawPub = item.pubdate ?? item.release_date;
+      const hasExplicitMonthDate = Boolean(
+        rawPub &&
+          (Array.isArray(rawPub) ? rawPub.length > 0 : String(rawPub).trim().length > 0)
+      );
+
+      if (hasExplicitMonthDate) {
+        if (!isPubdateInTargetMonth(rawPub, year, monthSlug, todayDate)) {
+          continue;
+        }
+      }
+
       out.push({
         id: String(item.id),
         title: item.title,
@@ -1129,6 +1195,9 @@ async function fetchDoubanRexxarCollection(
         url: item.url || `https://movie.douban.com/subject/${item.id}/`,
         cover: item.cover?.url,
         is_new: true,
+        pubdate: Array.isArray(rawPub) ? rawPub : rawPub ? [String(rawPub)] : undefined,
+        releaseMonthMatched: hasExplicitMonthDate,
+        needsDateVerify: !hasExplicitMonthDate,
         directors: Array.isArray(item.directors)
           ? item.directors
           : item.card_subtitle
@@ -1142,6 +1211,62 @@ async function fetchDoubanRexxarCollection(
   }
 }
 
+async function verifyDoubanSubjectReleaseMonth(
+  doubanType: "movie" | "tv",
+  subject: DoubanSubject,
+  year: string,
+  monthSlug: string,
+  todayDate: string
+): Promise<DoubanSubject | null> {
+  if (subject.releaseMonthMatched && !subject.needsDateVerify) {
+    return subject;
+  }
+  try {
+    const res = await fetchWithTimeout(
+      `https://m.douban.com/rexxar/api/v2/${doubanType}/${subject.id}`,
+      2200,
+      {
+        "User-Agent": MOBILE_SAFARI_UA,
+        Referer: `https://m.douban.com/movie/subject/${subject.id}/`,
+      }
+    );
+    if (!res.ok) return null;
+    const j = (await res.json()) as {
+      title?: string;
+      pubdate?: string[];
+      rating?: { value?: number };
+      genres?: string[];
+      directors?: Array<{ name?: string }>;
+      intro?: string;
+      pic?: { normal?: string };
+      cover_url?: string;
+    };
+    if (!isPubdateInTargetMonth(j.pubdate, year, monthSlug, todayDate)) {
+      return null;
+    }
+    const rateVal = j.rating?.value ?? Number.parseFloat(subject.rate);
+    if (!Number.isFinite(rateVal) || rateVal <= 0) return null;
+
+    return {
+      ...subject,
+      title: j.title || subject.title,
+      rate: rateVal.toFixed(1),
+      cover: j.pic?.normal || j.cover_url || subject.cover,
+      pubdate: j.pubdate,
+      genres: Array.isArray(j.genres) && j.genres.length > 0 ? j.genres : subject.genres,
+      directors:
+        Array.isArray(j.directors) && j.directors.length > 0
+          ? j.directors.map((d) => d.name ?? "").filter(Boolean).slice(0, 2)
+          : subject.directors,
+      summary: j.intro ? j.intro.replace(/\s+/g, " ").trim().slice(0, 88) : subject.summary,
+      releaseMonthMatched: true,
+      needsDateVerify: false,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function fetchDoubanCurrentReleases(
   type: "movie" | "tv",
   searchTag: string,
@@ -1149,6 +1274,7 @@ async function fetchDoubanCurrentReleases(
   mediaType: MediaSubType,
   year: string,
   monthSlug: string,
+  todayDate: string,
   rexxarCollection: string
 ): Promise<MovieMediaItem[]> {
   const headers = {
@@ -1156,8 +1282,7 @@ async function fetchDoubanCurrentReleases(
     Accept: "application/json, text/plain, */*",
   };
 
-  // Fetch BOTH "newest release date" endpoints + m.douban.com Rexxar collection (resilient on CF edge IPs)
-  const timeUrl = `https://movie.douban.com/j/search_subjects?type=${type}&tag=${encodeURIComponent(searchTag)}&sort=time&page_limit=24&page_start=0`;
+  const timeUrl = `https://movie.douban.com/j/search_subjects?type=${type}&tag=${encodeURIComponent(searchTag)}&sort=time&page_limit=20&page_start=0`;
   const yearNewUrl = `https://movie.douban.com/j/new_search_subjects?sort=R&range=1,10&tags=${encodeURIComponent(newSearchTag)}&start=0&year_range=${year},${year}`;
 
   const [timeRes, yearNewRes, rexxarSubjects] = await Promise.all([
@@ -1167,64 +1292,152 @@ async function fetchDoubanCurrentReleases(
     fetchWithTimeout(yearNewUrl, 2400, headers)
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
-    fetchDoubanRexxarCollection(rexxarCollection, year),
+    fetchDoubanRexxarCollection(rexxarCollection, year, monthSlug, todayDate),
   ]);
 
   const timeSubjects: DoubanSubject[] = Array.isArray(timeRes?.subjects)
-    ? timeRes.subjects
+    ? timeRes.subjects.map((s: DoubanSubject) => ({ ...s, needsDateVerify: true }))
     : [];
   const yearNewSubjects: DoubanSubject[] = Array.isArray(yearNewRes?.data)
-    ? yearNewRes.data
+    ? yearNewRes.data.map((s: DoubanSubject) => ({ ...s, needsDateVerify: true }))
     : [];
 
-  // Prioritize explicitly flagged `is_new === true` items first, then current-year `sort=R` & Rexxar collections
-  const onlyNewFromTime = timeSubjects.filter((s) => s.is_new === true);
+  // Prioritize explicitly verified current-month Rexxar items and newest yearNewSubjects (sorted by release date desc)
   const candidatePool = [
-    ...onlyNewFromTime,
-    ...rexxarSubjects,
+    ...rexxarSubjects.filter((s) => s.releaseMonthMatched),
     ...yearNewSubjects.slice(0, 14),
-    ...(onlyNewFromTime.length === 0 ? timeSubjects.slice(0, 10) : []),
+    ...rexxarSubjects.filter((s) => s.needsDateVerify).slice(0, 6),
+    ...timeSubjects.filter((s) => s.is_new === true).slice(0, 6),
   ];
 
   const seenIds = new Set<string>();
-  const uniqueCandidates: Array<DoubanSubject & { numericRate: number }> = [];
-
+  const deduped: DoubanSubject[] = [];
   for (const s of candidatePool) {
     if (!s?.id || seenIds.has(String(s.id))) continue;
     const numericRate = Number.parseFloat(s.rate);
     if (!Number.isFinite(numericRate) || numericRate <= 0) continue;
     seenIds.add(String(s.id));
-    uniqueCandidates.push({ ...s, numericRate });
+    deduped.push(s);
   }
 
-  // Take the newest batch (first 15 newly-released items), then sort THAT current-month batch by Douban score Top 5
-  const top5 = uniqueCandidates
-    .slice(0, 15)
-    .sort((a, b) => b.numericRate - a.numericRate)
+  // Strictly verify exact release month (`YYYY-MM`) on every unverified candidate — never allow old-month leakage
+  const verifiedList = await Promise.all(
+    deduped
+      .slice(0, 14)
+      .map((s) => verifyDoubanSubjectReleaseMonth(type, s, year, monthSlug, todayDate))
+  );
+
+  const strictCurrentMonth = verifiedList.filter(
+    (s): s is DoubanSubject => s !== null
+  );
+
+  const top5 = strictCurrentMonth
+    .sort((a, b) => Number.parseFloat(b.rate) - Number.parseFloat(a.rate))
     .slice(0, 5);
 
-  return top5.map((s, idx) => ({
-    id: `douban-${mediaType}-${s.id}`,
-    rank: idx + 1,
-    title: s.title,
-    mediaType,
-    doubanScore: Number(s.numericRate.toFixed(1)),
-    releaseMonth: monthSlug,
-    genres: [mediaType, `${year}新上映`],
-    directorOrStudio:
-      Array.isArray(s.directors) && s.directors.length > 0
-        ? s.directors.slice(0, 2).join(" / ")
-        : s.episodes_info || `${monthSlug} 新映`,
-    summary: `${monthSlug} 新上映${mediaType}，豆瓣实时评分 ${s.numericRate.toFixed(1)} 分（仅统计当期新上映作品，已排除历史老片）。`,
-    posterUrl: s.cover,
-    url: s.url || `https://movie.douban.com/subject/${s.id}/`,
-    isLive: true,
-  }));
+  return top5.map((s, idx) => {
+    const score = Number.parseFloat(s.rate);
+    const pubLabel = s.pubdate?.[0] || monthSlug;
+    return {
+      id: `douban-${mediaType}-${s.id}`,
+      rank: idx + 1,
+      title: s.title,
+      mediaType,
+      doubanScore: Number(score.toFixed(1)),
+      releaseMonth: monthSlug,
+      genres: s.genres && s.genres.length > 0 ? s.genres.slice(0, 3) : [mediaType, `${monthSlug}新映`],
+      directorOrStudio:
+        Array.isArray(s.directors) && s.directors.length > 0
+          ? s.directors.slice(0, 2).join(" / ")
+          : `${monthSlug} 新映`,
+      summary: s.summary
+        ? `${pubLabel} 上映 · ${s.summary}`
+        : `${pubLabel} 新上映${mediaType}，豆瓣实时评分 ${score.toFixed(1)} 分（仅统计当月新上映作品）。`,
+      posterUrl: s.cover,
+      url: s.url || `https://movie.douban.com/subject/${s.id}/`,
+      isLive: true,
+    };
+  });
+}
+
+async function fetchBangumiCurrentMonthAnime(
+  monthSlug: string,
+  todayDate: string
+): Promise<MovieMediaItem[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3200);
+  try {
+    const start = `${monthSlug}-01`;
+    const end = todayDate && todayDate.startsWith(monthSlug) ? todayDate : `${monthSlug}-31`;
+    const res = await fetch("https://api.bgm.tv/v0/search/subjects?limit=25", {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        "Content-Type": "application/json",
+        "User-Agent": "daily-news-pulse/1.0 (https://github.com/daixiting119-design/daily-news)",
+      },
+      body: JSON.stringify({
+        sort: "heat",
+        filter: {
+          type: [2],
+          air_date: [`>=${start}`, `<=${end}`],
+        },
+      }),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      data?: Array<{
+        id?: number;
+        name?: string;
+        name_cn?: string;
+        date?: string;
+        summary?: string;
+        rating?: { score?: number; total?: number };
+        images?: { large?: string; common?: string };
+        meta_tags?: string[];
+      }>;
+    };
+    const items: MovieMediaItem[] = [];
+    for (const s of json.data ?? []) {
+      const title = (s.name_cn || s.name || "").trim();
+      const score = s.rating?.score ?? 0;
+      const dateStr = String(s.date || "");
+      const summary = (s.summary || "").replace(/\s+/g, " ").trim();
+      if (!s.id || !title || score <= 0) continue;
+      if (!dateStr.startsWith(monthSlug) || dateStr > end) continue;
+      if (/^(沙盒|test)$/i.test(title) || /沙盒|尝试bgm功能/i.test(summary)) continue;
+
+      items.push({
+        id: `bgm-anime-${s.id}`,
+        rank: 0,
+        title,
+        mediaType: "动漫",
+        doubanScore: Number(score.toFixed(1)),
+        releaseMonth: monthSlug,
+        genres: (s.meta_tags ?? []).filter(Boolean).slice(0, 3).length > 0
+          ? (s.meta_tags ?? []).filter(Boolean).slice(0, 3)
+          : ["动画", `${monthSlug}新番`],
+        directorOrStudio: `${dateStr} 首播`,
+        summary: summary
+          ? `${dateStr} 开播 · ${summary.slice(0, 82)}${summary.length > 82 ? "…" : ""}`
+          : `${dateStr} 当月开播新番（Bangumi 实时评分 ${score.toFixed(1)}）。`,
+        posterUrl: s.images?.large || s.images?.common,
+        url: `https://bgm.tv/subject/${s.id}`,
+        isLive: true,
+      });
+    }
+    return items.sort((a, b) => b.doubanScore - a.doubanScore).slice(0, 5);
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function fetchMoviesDoubanTop5(
   year: string,
-  monthSlug: string
+  monthSlug: string,
+  todayDate = ""
 ): Promise<{
   allTop5: MovieMediaItem[];
   byType: {
@@ -1235,11 +1448,16 @@ export async function fetchMoviesDoubanTop5(
   sourceStatus: SourceStatus;
   fetchedFrom: string;
 }> {
-  const [liveMovies, liveTv, liveAnime] = await Promise.all([
-    fetchDoubanCurrentReleases("movie", "最新", "电影", "电影", year, monthSlug, "movie_showing"),
-    fetchDoubanCurrentReleases("tv", "热门", "电视剧", "电视剧", year, monthSlug, "tv_hot"),
-    fetchDoubanCurrentReleases("tv", "日本动画", "动画", "动漫", year, monthSlug, "tv_animation"),
+  const [liveMovies, liveTv, liveDoubanAnime, liveBgmAnime] = await Promise.all([
+    fetchDoubanCurrentReleases("movie", "最新", "电影", "电影", year, monthSlug, todayDate, "movie_showing"),
+    fetchDoubanCurrentReleases("tv", "热门", "电视剧", "电视剧", year, monthSlug, todayDate, "tv_hot"),
+    fetchDoubanCurrentReleases("tv", "日本动画", "动画", "动漫", year, monthSlug, todayDate, "tv_animation"),
+    fetchBangumiCurrentMonthAnime(monthSlug, todayDate),
   ]);
+
+  const liveAnime = dedupeByTitle([...liveDoubanAnime, ...liveBgmAnime])
+    .sort((a, b) => b.doubanScore - a.doubanScore)
+    .slice(0, 5);
 
   const fallback = getFallbackMoviesByType(monthSlug);
 
@@ -1264,7 +1482,7 @@ export async function fetchMoviesDoubanTop5(
     },
     sourceStatus: hasLive ? "live" : "fallback",
     fetchedFrom: hasLive
-      ? `豆瓣 ${monthSlug} 新上映评分榜`
-      : `豆瓣 ${monthSlug} 新上映精选榜`,
+      ? `豆瓣 & Bangumi ${monthSlug} 当月新上映榜`
+      : `豆瓣 ${monthSlug} 当月新上映精选榜`,
   };
 }

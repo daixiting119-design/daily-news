@@ -183,7 +183,7 @@ export async function getCategorySection<K extends LazySectionId>(
     videos: () => fetchGlobalTrendingVideos(),
     economy: () => fetchEconomyPolicyNews(ctx.iso),
     music: () => fetchMusicNewReleases(ctx.date, ctx.year),
-    movies: () => fetchMoviesDoubanTop5(ctx.year, ctx.monthSlug),
+    movies: () => fetchMoviesDoubanTop5(ctx.year, ctx.monthSlug, ctx.date),
   };
 
   const data = (await fetchers[section]()) as DailyFeedPayload["categories"][K];

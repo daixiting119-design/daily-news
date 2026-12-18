@@ -58,7 +58,7 @@ export function MoviesDoubanSection({
       <SectionHeader
         title="当月影视"
         ruleBadge={`${monthLabel} 新上映 · 豆瓣前 5`}
-        subtitle="严格限定当月/当年新上映电影、电视剧与动漫（排除历史老片），按豆瓣评分取前五"
+        subtitle="严格限定当月新上映电影、电视剧与动漫（排除往月与历史老片），按评分取前五"
         sourceStatus={sourceStatus}
         fetchedFrom={fetchedFrom}
         onViewAll={onViewAll}
