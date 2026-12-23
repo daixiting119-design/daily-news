@@ -115,18 +115,25 @@ async function resolveYoutubeVideoId(query: string): Promise<string | null> {
       if (embeddableCandidates.length >= 4) break;
     }
 
-    for (const vid of embeddableCandidates) {
-      try {
-        const oe = await fetch(
-          `https://www.youtube.com/oembed?url=${encodeURIComponent(
-            `https://www.youtube.com/watch?v=${vid}`
-          )}&format=json`,
-          { signal: controller.signal }
-        );
-        if (oe.ok) return vid;
-      } catch {
-        return vid;
-      }
+    const top3 = embeddableCandidates.slice(0, 3);
+    if (top3.length > 0) {
+      const checks = await Promise.all(
+        top3.map(async (vid) => {
+          try {
+            const oe = await fetch(
+              `https://www.youtube.com/oembed?url=${encodeURIComponent(
+                `https://www.youtube.com/watch?v=${vid}`
+              )}&format=json`,
+              { signal: controller.signal }
+            );
+            return oe.ok ? vid : null;
+          } catch {
+            return vid;
+          }
+        })
+      );
+      const firstOk = checks.find(Boolean);
+      if (firstOk) return firstOk;
     }
 
     return (

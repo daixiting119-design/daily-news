@@ -354,11 +354,23 @@ export function NewsDashboard({
       hydratedRef.current = true;
     }
 
-    // Priority Tier 1: immediately load above-the-fold sections (Weibo ~0.5s + Tech ~2s)
+    // Priority Tier 1: immediately load above-the-fold sections (Weibo + Tech)
+    // Priority Tier 2: gently prefetch remaining sections after 350ms so tab switches feel instant
+    let prefetchTimer: ReturnType<typeof setTimeout> | undefined;
     if (initialNeedsSync && !restoredFromDetailRef.current) {
       void loadSection("weibo");
       void loadSection("tech");
+      prefetchTimer = setTimeout(() => {
+        void loadSection("global");
+        void loadSection("videos");
+        void loadSection("economy");
+        void loadSection("music");
+        void loadSection("movies");
+      }, 350);
     }
+    return () => {
+      if (prefetchTimer) clearTimeout(prefetchTimer);
+    };
   }, [initialFeed.date, initialNeedsSync, loadSection]);
 
   // Trigger section fetch when switching tabs, searching, or opening digest modal

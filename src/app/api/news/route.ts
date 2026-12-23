@@ -27,13 +27,17 @@ export async function GET(request: NextRequest) {
   const format = searchParams.get("format");
   const sectionParam = searchParams.get("section") as LazySectionId | null;
 
+  const t0 = Date.now();
   try {
     if (sectionParam && VALID_SECTIONS.has(sectionParam)) {
       const part = await getCategorySection(sectionParam, forceRefresh);
-      return NextResponse.json(part, {
+      const { cacheStatus, ...body } = part;
+      return NextResponse.json(body, {
         status: 200,
         headers: {
           "Cache-Control": "no-store, no-cache, must-revalidate",
+          "X-Cache": cacheStatus || "MISS",
+          "X-Elapsed-Ms": String(Date.now() - t0),
         },
       });
     }
@@ -47,6 +51,7 @@ export async function GET(request: NextRequest) {
         headers: {
           "Content-Type": "text/markdown; charset=utf-8",
           "Cache-Control": "no-store, no-cache, must-revalidate",
+          "X-Elapsed-Ms": String(Date.now() - t0),
         },
       });
     }
@@ -55,6 +60,7 @@ export async function GET(request: NextRequest) {
       status: 200,
       headers: {
         "Cache-Control": "no-store, no-cache, must-revalidate",
+        "X-Elapsed-Ms": String(Date.now() - t0),
       },
     });
   } catch (error) {

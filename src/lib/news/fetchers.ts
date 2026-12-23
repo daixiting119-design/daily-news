@@ -50,7 +50,7 @@ export async function fetchTechAiNews(todayIso: string): Promise<{
   ];
 
   const rssResults = await Promise.all(
-    rssUrls.map((url) => fetchRssFeed(url, "AI 科技资讯", 3000))
+    rssUrls.map((url) => fetchRssFeed(url, "AI 科技资讯", 1800))
   );
 
   const rawItems: TechNewsItem[] = [];
@@ -79,7 +79,7 @@ export async function fetchTechAiNews(todayIso: string): Promise<{
   if (rawItems.length < 4) {
     const hnRes = await fetchWithTimeout(
       "https://hn.algolia.com/api/v1/search_by_date?query=LLM+OR+OpenAI+OR+Anthropic+OR+DeepSeek+OR+Gemini&tags=story&hitsPerPage=6",
-      4500
+      2000
     )
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null);
@@ -212,10 +212,10 @@ async function fetchBlueskyHotTop3(): Promise<{
 
     // Fetch page 1 of Discover (whats-hot) + official Trending Topics in parallel
     const [page1Res, trendsRes] = await Promise.all([
-      fetchWithTimeout(baseFeedUrl, 2500),
+      fetchWithTimeout(baseFeedUrl, 1800),
       fetchWithTimeout(
         "https://public.api.bsky.app/xrpc/app.bsky.unspecced.getTrends?limit=5",
-        2200
+        1600
       ).catch(() => null),
     ]);
 
@@ -259,26 +259,24 @@ async function fetchBlueskyHotTop3(): Promise<{
         const atUri = `at://${match[1]}/app.bsky.feed.generator/${match[2]}`;
         const url = `https://public.api.bsky.app/xrpc/app.bsky.feed.getFeed?feed=${encodeURIComponent(atUri)}&limit=40`;
         trendFeedPromises.push(
-          fetchWithTimeout(url, 2200)
+          fetchWithTimeout(url, 1600)
             .then((r) => (r.ok ? (r.json() as Promise<FeedResponse>) : null))
             .catch(() => null)
         );
       }
     }
 
-    // Paginate up to 3 more pages of whats-hot (400 posts total) while trend feeds load
+    // Fetch 1 extra page of whats-hot (200 posts + 3 trend feeds = ~320 posts) in parallel with trend feeds
     const paginateWhatsHot = async () => {
-      let cursor = page1Json.cursor;
-      for (let page = 0; page < 3 && cursor; page++) {
-        const res = await fetchWithTimeout(
-          `${baseFeedUrl}&cursor=${encodeURIComponent(cursor)}`,
-          2200
-        ).catch(() => null);
-        if (!res?.ok) break;
-        const json = (await res.json()) as FeedResponse;
-        collectFeedItems(json.feed);
-        cursor = json.cursor;
-      }
+      const cursor = page1Json.cursor;
+      if (!cursor) return;
+      const res = await fetchWithTimeout(
+        `${baseFeedUrl}&cursor=${encodeURIComponent(cursor)}`,
+        1600
+      ).catch(() => null);
+      if (!res?.ok) return;
+      const json = (await res.json()) as FeedResponse;
+      collectFeedItems(json.feed);
     };
 
     const [, ...trendFeeds] = await Promise.all([
@@ -323,7 +321,7 @@ async function fetchBlueskyHotTop3(): Promise<{
       topPosts.map((p) =>
         fetchWithTimeout(
           `https://public.api.bsky.app/xrpc/app.bsky.feed.getPostThread?uri=${encodeURIComponent(p.uri)}&depth=1`,
-          2200
+          1600
         )
           .then((r) =>
             r.ok
@@ -822,7 +820,7 @@ export async function fetchEconomyPolicyNews(todayIso: string): Promise<{
 
   const batches = await Promise.all(
     urls.map((u, idx) =>
-      fetchRssFeed(u, idx === 0 ? "中新网财经" : "国内政策财经", 3200)
+      fetchRssFeed(u, idx === 0 ? "中新网财经" : "国内政策财经", 1800)
     )
   );
   const flat = batches.flat();
@@ -1148,7 +1146,7 @@ async function fetchDoubanRexxarCollection(
   try {
     const res = await fetchWithTimeout(
       `https://m.douban.com/rexxar/api/v2/subject_collection/${collectionSlug}/items?start=0&count=24`,
-      2600,
+      1600,
       {
         "User-Agent": MOBILE_SAFARI_UA,
         Referer: "https://m.douban.com/",
@@ -1224,7 +1222,7 @@ async function verifyDoubanSubjectReleaseMonth(
   try {
     const res = await fetchWithTimeout(
       `https://m.douban.com/rexxar/api/v2/${doubanType}/${subject.id}`,
-      2200,
+      1300,
       {
         "User-Agent": MOBILE_SAFARI_UA,
         Referer: `https://m.douban.com/movie/subject/${subject.id}/`,
@@ -1286,10 +1284,10 @@ async function fetchDoubanCurrentReleases(
   const yearNewUrl = `https://movie.douban.com/j/new_search_subjects?sort=R&range=1,10&tags=${encodeURIComponent(newSearchTag)}&start=0&year_range=${year},${year}`;
 
   const [timeRes, yearNewRes, rexxarSubjects] = await Promise.all([
-    fetchWithTimeout(timeUrl, 2400, headers)
+    fetchWithTimeout(timeUrl, 1100, headers)
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
-    fetchWithTimeout(yearNewUrl, 2400, headers)
+    fetchWithTimeout(yearNewUrl, 1100, headers)
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
     fetchDoubanRexxarCollection(rexxarCollection, year, monthSlug, todayDate),
@@ -1302,34 +1300,40 @@ async function fetchDoubanCurrentReleases(
     ? yearNewRes.data.map((s: DoubanSubject) => ({ ...s, needsDateVerify: true }))
     : [];
 
-  // Prioritize explicitly verified current-month Rexxar items and newest yearNewSubjects (sorted by release date desc)
-  const candidatePool = [
-    ...rexxarSubjects.filter((s) => s.releaseMonthMatched),
-    ...yearNewSubjects.slice(0, 14),
-    ...rexxarSubjects.filter((s) => s.needsDateVerify).slice(0, 6),
-    ...timeSubjects.filter((s) => s.is_new === true).slice(0, 6),
-  ];
+  // Fast path: if Rexxar already returned >= 5 strictly verified current-month items (e.g., movie_showing), skip detail round-trips
+  const alreadyVerified = rexxarSubjects.filter((s) => s.releaseMonthMatched);
+  let strictCurrentMonth: DoubanSubject[];
+  if (alreadyVerified.length >= 5) {
+    strictCurrentMonth = alreadyVerified;
+  } else {
+    const candidatePool = [
+      ...alreadyVerified,
+      ...yearNewSubjects.slice(0, 10),
+      ...rexxarSubjects.filter((s) => s.needsDateVerify).slice(0, 6),
+      ...timeSubjects.filter((s) => s.is_new === true).slice(0, 4),
+    ];
 
-  const seenIds = new Set<string>();
-  const deduped: DoubanSubject[] = [];
-  for (const s of candidatePool) {
-    if (!s?.id || seenIds.has(String(s.id))) continue;
-    const numericRate = Number.parseFloat(s.rate);
-    if (!Number.isFinite(numericRate) || numericRate <= 0) continue;
-    seenIds.add(String(s.id));
-    deduped.push(s);
+    const seenIds = new Set<string>();
+    const deduped: DoubanSubject[] = [];
+    for (const s of candidatePool) {
+      if (!s?.id || seenIds.has(String(s.id))) continue;
+      const numericRate = Number.parseFloat(s.rate);
+      if (!Number.isFinite(numericRate) || numericRate <= 0) continue;
+      seenIds.add(String(s.id));
+      deduped.push(s);
+    }
+
+    // Strictly verify exact release month (`YYYY-MM`) on every unverified candidate — bounded to 8 for speed
+    const verifiedList = await Promise.all(
+      deduped
+        .slice(0, 8)
+        .map((s) => verifyDoubanSubjectReleaseMonth(type, s, year, monthSlug, todayDate))
+    );
+
+    strictCurrentMonth = verifiedList.filter(
+      (s): s is DoubanSubject => s !== null
+    );
   }
-
-  // Strictly verify exact release month (`YYYY-MM`) on every unverified candidate — never allow old-month leakage
-  const verifiedList = await Promise.all(
-    deduped
-      .slice(0, 14)
-      .map((s) => verifyDoubanSubjectReleaseMonth(type, s, year, monthSlug, todayDate))
-  );
-
-  const strictCurrentMonth = verifiedList.filter(
-    (s): s is DoubanSubject => s !== null
-  );
 
   const top5 = strictCurrentMonth
     .sort((a, b) => Number.parseFloat(b.rate) - Number.parseFloat(a.rate))
@@ -1365,7 +1369,7 @@ async function fetchBangumiCurrentMonthAnime(
   todayDate: string
 ): Promise<MovieMediaItem[]> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3200);
+  const timer = setTimeout(() => controller.abort(), 2200);
   try {
     const start = `${monthSlug}-01`;
     const end = todayDate && todayDate.startsWith(monthSlug) ? todayDate : `${monthSlug}-31`;

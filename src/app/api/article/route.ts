@@ -30,11 +30,29 @@ interface ArticleDetailResponse {
   debugInfo?: Record<string, unknown>;
 }
 
-const CACHE_TTL_MS = 15 * 60 * 1000;
+const CACHE_TTL_MS = 30 * 60 * 1000;
 const articleCache = new Map<
   string,
   { expiresAt: number; payload: ArticleDetailResponse }
 >();
+
+interface CfArticleCacheApi {
+  match: (request: Request | string) => Promise<Response | undefined>;
+  put: (request: Request | string, response: Response) => Promise<void>;
+}
+
+function getArticleEdgeCache(): CfArticleCacheApi | null {
+  try {
+    const c = (globalThis as unknown as { caches?: { default?: CfArticleCacheApi } }).caches?.default;
+    return c && typeof c.match === "function" && typeof c.put === "function" ? c : null;
+  } catch {
+    return null;
+  }
+}
+
+function buildArticleEdgeKeyUrl(cacheKey: string): string {
+  return `https://cache.daily-news-pulse.internal/v1/article?k=${encodeURIComponent(cacheKey)}`;
+}
 
 function isSafePublicHttpUrl(raw: string): URL | null {
   try {
@@ -704,8 +722,33 @@ export async function GET(req: NextRequest) {
   const cached = !wantDebug ? articleCache.get(cacheKey) : undefined;
   if (cached && Date.now() < cached.expiresAt) {
     return NextResponse.json(cached.payload, {
-      headers: { "Cache-Control": "public, s-maxage=900, stale-while-revalidate=1800" },
+      headers: {
+        "Cache-Control": "public, s-maxage=900, stale-while-revalidate=1800",
+        "X-Cache": "HIT-MEMORY",
+      },
     });
+  }
+
+  const edgeCache = !wantDebug ? getArticleEdgeCache() : null;
+  if (edgeCache) {
+    try {
+      const hit = await edgeCache.match(buildArticleEdgeKeyUrl(cacheKey));
+      if (hit && hit.ok) {
+        const edgePayload = (await hit.json()) as ArticleDetailResponse;
+        articleCache.set(cacheKey, {
+          expiresAt: Date.now() + CACHE_TTL_MS,
+          payload: edgePayload,
+        });
+        return NextResponse.json(edgePayload, {
+          headers: {
+            "Cache-Control": "public, s-maxage=900, stale-while-revalidate=1800",
+            "X-Cache": "HIT-EDGE",
+          },
+        });
+      }
+    } catch {
+      // ignore edge cache read error
+    }
   }
 
   let payload: ArticleDetailResponse = {
@@ -738,11 +781,10 @@ export async function GET(req: NextRequest) {
   };
 
   const extractFirstAccessibleRelated = async (stories: RelatedStory[]) => {
-    for (const rel of stories.slice(0, 2)) {
-      const hit = await extractReadableFromUrl(rel.url);
-      if (hit) return hit;
-    }
-    return null;
+    const results = await Promise.all(
+      stories.slice(0, 2).map((rel) => extractReadableFromUrl(rel.url).catch(() => null))
+    );
+    return results.find(Boolean) ?? null;
   };
 
   // 1. Music lyrics
@@ -861,7 +903,27 @@ export async function GET(req: NextRequest) {
     payload,
   });
 
+  if (edgeCache && payload.mode !== "summary_fallback") {
+    try {
+      await edgeCache.put(
+        buildArticleEdgeKeyUrl(cacheKey),
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "public, max-age=1800",
+          },
+        })
+      );
+    } catch {
+      // ignore edge cache write error
+    }
+  }
+
   return NextResponse.json(payload, {
-    headers: { "Cache-Control": "public, s-maxage=900, stale-while-revalidate=1800" },
+    headers: {
+      "Cache-Control": "public, s-maxage=900, stale-while-revalidate=1800",
+      "X-Cache": "MISS",
+    },
   });
 }

@@ -33,12 +33,99 @@ export type LazySectionId =
   | "music"
   | "movies";
 
-const CACHE_TTL_MS = 2 * 60 * 1000;
+const FRESH_LIVE_TTL_MS = 10 * 60 * 1000;
+const FRESH_FALLBACK_TTL_MS = 60 * 1000;
+const STALE_WINDOW_MS = 45 * 60 * 1000;
+const CACHE_TTL_MS = FRESH_LIVE_TTL_MS;
+
+interface SectionCacheRecord {
+  data: unknown;
+  date: string;
+  updatedAt: string;
+  cachedAt: number;
+  freshUntil: number;
+  staleUntil: number;
+  isLive: boolean;
+}
+
+interface CfCacheApi {
+  match: (request: Request | string) => Promise<Response | undefined>;
+  put: (request: Request | string, response: Response) => Promise<void>;
+}
+
 let memoryCache: CachedEntry | null = null;
-const sectionCache = new Map<
-  LazySectionId,
-  { data: unknown; date: string; expiresAt: number }
->();
+const sectionCache = new Map<LazySectionId, SectionCacheRecord>();
+const inFlightSectionFetches = new Map<string, Promise<SectionCacheRecord>>();
+
+function getCloudflareEdgeCache(): CfCacheApi | null {
+  try {
+    const c = (globalThis as unknown as { caches?: { default?: CfCacheApi } }).caches?.default;
+    return c && typeof c.match === "function" && typeof c.put === "function" ? c : null;
+  } catch {
+    return null;
+  }
+}
+
+async function runInBackground(task: Promise<unknown>): Promise<void> {
+  try {
+    const { getCloudflareContext } = await import("@opennextjs/cloudflare");
+    const cf = await getCloudflareContext({ async: true });
+    const waitUntil = (cf?.ctx as { waitUntil?: (p: Promise<unknown>) => void } | undefined)?.waitUntil;
+    if (typeof waitUntil === "function") {
+      waitUntil(task.catch(() => undefined));
+      return;
+    }
+  } catch {
+    // non-Worker runtime
+  }
+  void task.catch(() => undefined);
+}
+
+function buildEdgeSectionCacheUrl(section: LazySectionId, date: string): string {
+  return `https://cache.daily-news-pulse.internal/v2/section/${section}/${date}`;
+}
+
+async function readEdgeSectionCache(
+  section: LazySectionId,
+  date: string
+): Promise<SectionCacheRecord | null> {
+  const edgeCache = getCloudflareEdgeCache();
+  if (!edgeCache) return null;
+  try {
+    const res = await edgeCache.match(buildEdgeSectionCacheUrl(section, date));
+    if (!res || !res.ok) return null;
+    const record = (await res.json()) as SectionCacheRecord;
+    if (record && record.date === date && record.data) {
+      return record;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeEdgeSectionCache(
+  section: LazySectionId,
+  record: SectionCacheRecord
+): Promise<void> {
+  const edgeCache = getCloudflareEdgeCache();
+  if (!edgeCache) return;
+  try {
+    const maxAgeSec = record.isLive
+      ? Math.ceil(STALE_WINDOW_MS / 1000)
+      : Math.ceil(FRESH_FALLBACK_TTL_MS / 1000);
+    const response = new Response(JSON.stringify(record), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": `public, max-age=${maxAgeSec}`,
+      },
+    });
+    await edgeCache.put(buildEdgeSectionCacheUrl(section, record.date), response);
+  } catch {
+    // ignore edge cache write errors
+  }
+}
 
 function getChinaDateContext() {
   const now = new Date();
@@ -165,35 +252,107 @@ export async function getCategorySection<K extends LazySectionId>(
   section: K;
   updatedAt: string;
   data: DailyFeedPayload["categories"][K];
+  cacheStatus?: "HIT-MEMORY" | "HIT-EDGE" | "STALE-REVALIDATING" | "MISS";
 }> {
   const ctx = getChinaDateContext();
-  const cached = sectionCache.get(section);
-  if (!forceRefresh && cached && cached.date === ctx.date && Date.now() < cached.expiresAt) {
-    return {
-      section,
-      updatedAt: ctx.iso,
-      data: cached.data as DailyFeedPayload["categories"][K],
-    };
-  }
+  const now = Date.now();
 
-  const fetchers: Record<LazySectionId, () => Promise<unknown>> = {
-    tech: () => fetchTechAiNews(ctx.iso),
-    weibo: () => fetchWeiboHotTop10(ctx.iso),
-    global: () => fetchGlobalHotTop3(),
-    videos: () => fetchGlobalTrendingVideos(),
-    economy: () => fetchEconomyPolicyNews(ctx.iso),
-    music: () => fetchMusicNewReleases(ctx.date, ctx.year),
-    movies: () => fetchMoviesDoubanTop5(ctx.year, ctx.monthSlug, ctx.date),
+  const fetchAndStore = async (): Promise<SectionCacheRecord> => {
+    const flightKey = `${section}:${ctx.date}`;
+    const existingFlight = inFlightSectionFetches.get(flightKey);
+    if (existingFlight) {
+      return existingFlight;
+    }
+
+    const work = (async (): Promise<SectionCacheRecord> => {
+      const fetchers: Record<LazySectionId, () => Promise<unknown>> = {
+        tech: () => fetchTechAiNews(ctx.iso),
+        weibo: () => fetchWeiboHotTop10(ctx.iso),
+        global: () => fetchGlobalHotTop3(),
+        videos: () => fetchGlobalTrendingVideos(),
+        economy: () => fetchEconomyPolicyNews(ctx.iso),
+        music: () => fetchMusicNewReleases(ctx.date, ctx.year),
+        movies: () => fetchMoviesDoubanTop5(ctx.year, ctx.monthSlug, ctx.date),
+      };
+
+      const data = (await fetchers[section]()) as { sourceStatus?: string };
+      const isLive = data?.sourceStatus === "live";
+      const ts = Date.now();
+      const record: SectionCacheRecord = {
+        data,
+        date: ctx.date,
+        updatedAt: new Date(ts).toISOString(),
+        cachedAt: ts,
+        freshUntil: ts + (isLive ? FRESH_LIVE_TTL_MS : FRESH_FALLBACK_TTL_MS),
+        staleUntil: ts + (isLive ? STALE_WINDOW_MS : FRESH_FALLBACK_TTL_MS),
+        isLive,
+      };
+
+      sectionCache.set(section, record);
+      void runInBackground(writeEdgeSectionCache(section, record));
+      return record;
+    })().finally(() => {
+      inFlightSectionFetches.delete(flightKey);
+    });
+
+    inFlightSectionFetches.set(flightKey, work);
+    return work;
   };
 
-  const data = (await fetchers[section]()) as DailyFeedPayload["categories"][K];
-  sectionCache.set(section, {
-    data,
-    date: ctx.date,
-    expiresAt: Date.now() + CACHE_TTL_MS,
-  });
+  if (!forceRefresh) {
+    // 1) L1 In-Memory Cache (instant, ~0ms)
+    const mem = sectionCache.get(section);
+    if (mem && mem.date === ctx.date) {
+      if (now < mem.freshUntil) {
+        return {
+          section,
+          updatedAt: mem.updatedAt,
+          data: mem.data as DailyFeedPayload["categories"][K],
+          cacheStatus: "HIT-MEMORY",
+        };
+      }
+      if (mem.isLive && now < mem.staleUntil) {
+        void runInBackground(fetchAndStore());
+        return {
+          section,
+          updatedAt: mem.updatedAt,
+          data: mem.data as DailyFeedPayload["categories"][K],
+          cacheStatus: "STALE-REVALIDATING",
+        };
+      }
+    }
 
-  return { section, updatedAt: ctx.iso, data };
+    // 2) L2 Cloudflare Edge Cache (persists across Worker isolates in the same PoP)
+    const edge = await readEdgeSectionCache(section, ctx.date);
+    if (edge) {
+      sectionCache.set(section, edge);
+      if (now < edge.freshUntil) {
+        return {
+          section,
+          updatedAt: edge.updatedAt,
+          data: edge.data as DailyFeedPayload["categories"][K],
+          cacheStatus: "HIT-EDGE",
+        };
+      }
+      if (edge.isLive && now < edge.staleUntil) {
+        void runInBackground(fetchAndStore());
+        return {
+          section,
+          updatedAt: edge.updatedAt,
+          data: edge.data as DailyFeedPayload["categories"][K],
+          cacheStatus: "STALE-REVALIDATING",
+        };
+      }
+    }
+  }
+
+  const fresh = await fetchAndStore();
+  return {
+    section,
+    updatedAt: fresh.updatedAt,
+    data: fresh.data as DailyFeedPayload["categories"][K],
+    cacheStatus: "MISS",
+  };
 }
 
 export async function getDailyFeed(forceRefresh = false): Promise<DailyFeedPayload> {

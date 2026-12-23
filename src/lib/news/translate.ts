@@ -47,8 +47,9 @@ let aiCooldownUntil = 0;
 export async function runWorkersAiNumbered(
   systemPrompt: string,
   items: string[],
-  maxTokens = 900,
-  temperature = 0.25
+  maxTokens = 700,
+  temperature = 0.25,
+  timeoutMs = 4500
 ): Promise<Map<number, string> | null> {
   if (items.length === 0) return null;
   if (Date.now() < aiCooldownUntil) return null;
@@ -62,14 +63,26 @@ export async function runWorkersAiNumbered(
       .map((t, i) => `[${i + 1}] ${t.replace(/\r?\n/g, " ").trim()}`)
       .join("\n");
 
-    const result = await ai.run("@cf/mistralai/mistral-small-3.1-24b-instruct", {
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: numberedInput },
-      ],
-      max_tokens: maxTokens,
-      temperature,
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), timeoutMs);
     });
+
+    const aiPromise = ai
+      .run("@cf/meta/llama-3.1-8b-instruct-fast", {
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: numberedInput },
+        ],
+        max_tokens: maxTokens,
+        temperature,
+      })
+      .finally(() => {
+        if (timer) clearTimeout(timer);
+      });
+
+    const result = await Promise.race([aiPromise, timeoutPromise]);
+    if (!result) return null;
 
     const rawOutput =
       result?.response ||
@@ -460,22 +473,22 @@ export async function translateBatchToChinese(
     return texts;
   }
 
-  // 1) Primary: Cloudflare Workers AI (idiomatic LLM translation)
-  const aiRes = await translateBatchViaWorkersAi(texts);
-  if (aiRes && aiRes.some((t) => hasChinese(t))) {
-    return aiRes;
-  }
-
-  // 2) Secondary: Bing LLM-backed batch translation (1-3 requests, works cleanly on Workers)
+  // 1) Primary: Bing LLM-backed batch translation (~400-600ms, 1-2 requests, saves Workers AI neurons)
   const bingRes = await translateBatchViaBing(texts);
   if (bingRes && bingRes.some((t) => hasChinese(t))) {
     return bingRes;
   }
 
-  // 3) Tertiary: Google clients5 multi-q POST batch (1-2 requests)
+  // 2) Secondary: Google clients5 multi-q POST batch (~400ms, 1-2 requests)
   const c5BatchRes = await translateBatchViaClients5Post(texts);
   if (c5BatchRes && c5BatchRes.some((t) => hasChinese(t))) {
     return c5BatchRes;
+  }
+
+  // 3) Tertiary: Fast Cloudflare Workers AI 8B batch translation
+  const aiRes = await translateBatchViaWorkersAi(texts);
+  if (aiRes && aiRes.some((t) => hasChinese(t))) {
+    return aiRes;
   }
 
   // 4) Quaternary: Google gtx batch + capped MyMemory fallback

@@ -162,7 +162,7 @@ async function isYoutubeEmbeddable(videoId: string): Promise<boolean> {
       `https://www.youtube.com/oembed?url=${encodeURIComponent(
         `https://www.youtube.com/watch?v=${videoId}`
       )}&format=json`,
-      1600
+      1000
     );
     return res.ok;
   } catch {
@@ -173,7 +173,7 @@ async function isYoutubeEmbeddable(videoId: string): Promise<boolean> {
 async function fetchTopYoutubeForQuery(query: string): Promise<YtParsedVideo | null> {
   try {
     const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&sp=EgIIAw%3D%3D&gl=US&hl=en`;
-    const res = await fetchWithTimeout(url, 2600, {
+    const res = await fetchWithTimeout(url, 1800, {
       "Accept-Language": "en-US,en;q=0.9",
     });
     if (!res.ok) return null;
@@ -181,12 +181,11 @@ async function fetchTopYoutubeForQuery(query: string): Promise<YtParsedVideo | n
     const candidates = extractYoutubeVideosFromHtml(html, 6).sort(
       (a, b) => b.viewNum - a.viewNum
     );
-    for (const candidate of candidates.slice(0, 3)) {
-      if (await isYoutubeEmbeddable(candidate.videoId)) {
-        return candidate;
-      }
-    }
-    return candidates[0] ?? null;
+    const top2 = candidates.slice(0, 2);
+    if (top2.length === 0) return null;
+    const checks = await Promise.all(top2.map((c) => isYoutubeEmbeddable(c.videoId)));
+    const okIdx = checks.findIndex(Boolean);
+    return okIdx >= 0 ? top2[okIdx] : top2[0];
   } catch {
     return null;
   }
@@ -196,7 +195,7 @@ async function fetchYoutubeTrendingNewsVideos(): Promise<YtParsedVideo[]> {
   try {
     const res = await fetchWithTimeout(
       "https://www.youtube.com/news?gl=US&hl=en",
-      2800,
+      1800,
       {
         "Accept-Language": "en-US,en;q=0.9",
       }
@@ -329,8 +328,9 @@ export async function fetchGlobalTrendingVideos(): Promise<{
     const aiMap = await runWorkersAiNumbered(
       "你是一位资深国际视频新闻编辑。请把下面以 [1]、[2]... 编号的每条全球热门视频/热搜条目，分别输出一行「自然通顺的简体中文标题 ||| 看点摘要：35-65字说清视频讲了什么及全球大众关注原因」。专有名词或人名务必准确（不确定译名可保留英文原名，但标题主体必须是中文）。严格保留 [1]、[2]... 编号，每条仅一行，并用三个竖线「|||」分隔标题和摘要。",
       prompts,
-      1100,
-      0.25
+      680,
+      0.25,
+      4000
     );
 
     // Guarantee Chinese titles & grounded summaries even if Workers AI daily free quota was reached
