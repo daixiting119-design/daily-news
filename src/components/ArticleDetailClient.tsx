@@ -23,6 +23,7 @@ import {
 import { YoutubeEmbedPlayer } from "./YoutubeEmbedPlayer";
 import {
   AestheticPaintingItem,
+  BookHotItem,
   DailyFeedPayload,
   EconomyPolicyItem,
   GlobalHotComment,
@@ -74,6 +75,7 @@ const CATEGORY_LABELS: Record<NewsCategoryId, string> = {
   economy: "国内经济",
   music: "音乐新声",
   movies: "当月影视",
+  books: "热门图书",
   aesthetics: "审美积累",
 };
 
@@ -169,6 +171,7 @@ export function ArticleDetailClient({
       "economy",
       "music",
       "movies",
+      "books",
       "aesthetics",
     ].includes(categoryParam)
       ? categoryParam
@@ -180,6 +183,7 @@ export function ArticleDetailClient({
     | EconomyPolicyItem
     | MusicReleaseItem
     | MovieMediaItem
+    | BookHotItem
     | AestheticPaintingItem
     | undefined;
 
@@ -454,13 +458,29 @@ export function ArticleDetailClient({
           }),
         }));
     }
+    if (activeCategory === "books") {
+      return (feed.categories.books?.items ?? [])
+        .filter((x) => x.id !== idParam)
+        .slice(0, 4)
+        .map((x) => ({
+          id: x.id,
+          title: `《${x.title}》`,
+          meta: `豆瓣 ${x.doubanScore.toFixed(1)} · ${x.author}`,
+          href: buildArticleDetailHref("books", x.id, {
+            title: x.title,
+            url: x.url,
+            source: "豆瓣每月热门图书榜",
+          }),
+        }));
+    }
     return [];
   }, [activeCategory, feed, idParam]);
 
   const techItem = activeCategory === "tech" && item && "commentary" in item ? (item as TechNewsItem) : null;
   const weiboItem = activeCategory === "weibo" && item && "heat" in item ? (item as WeiboHotItem) : null;
   const econItem = activeCategory === "economy" && item && "authority" in item ? (item as EconomyPolicyItem) : null;
-  const movieItem = activeCategory === "movies" && item && "doubanScore" in item ? (item as MovieMediaItem) : null;
+  const movieItem = activeCategory === "movies" && item && "mediaType" in item ? (item as MovieMediaItem) : null;
+  const bookItem = activeCategory === "books" && item && "publisher" in item ? (item as BookHotItem) : null;
   const musicItem = activeCategory === "music" && item && "artist" in item ? (item as MusicReleaseItem) : null;
   const artItem = activeCategory === "aesthetics" && item && "museum" in item ? (item as AestheticPaintingItem) : null;
 
@@ -567,11 +587,16 @@ export function ArticleDetailClient({
               豆瓣 {movieItem.doubanScore.toFixed(1)} · {movieItem.mediaType}
             </span>
           )}
+          {bookItem && (
+            <span className="bg-emerald-700 px-2 py-0.5 font-mono text-[11px] font-bold text-white">
+              豆瓣 {bookItem.doubanScore.toFixed(1)} · 每月热门图书
+            </span>
+          )}
         </div>
 
         {/* Headline */}
         <h1 className="mt-3 text-2xl font-bold leading-snug tracking-tight text-slate-950 dark:text-white sm:text-3xl">
-          {movieItem ? `《${resolvedTitle}》` : resolvedTitle}
+          {movieItem || bookItem ? `《${resolvedTitle}》` : resolvedTitle}
         </h1>
 
         {/* Sub-metadata Hairline Bar */}
@@ -585,6 +610,15 @@ export function ArticleDetailClient({
                 <span>·</span>
                 <span>
                   {movieItem.releaseMonth} · {movieItem.directorOrStudio}
+                </span>
+              </>
+            )}
+            {bookItem && (
+              <>
+                <span>·</span>
+                <span>
+                  {bookItem.author} · {bookItem.publisher}
+                  {bookItem.pubDate ? ` · ${bookItem.pubDate}` : ""}
                 </span>
               </>
             )}

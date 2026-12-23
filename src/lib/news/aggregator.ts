@@ -1,6 +1,7 @@
 import { DailyFeedPayload } from "../types";
 import {
   getFallbackEconomyPolicies,
+  getFallbackHotBooks,
   getFallbackMoviesByType,
   getFallbackMusicReleases,
   getFallbackTechNews,
@@ -8,6 +9,7 @@ import {
 } from "./fallback";
 import {
   fetchEconomyPolicyNews,
+  fetchMonthlyHotBooks,
   fetchMoviesDoubanTop5,
   fetchMusicNewReleases,
   fetchTechAiNews,
@@ -25,7 +27,8 @@ export type LazySectionId =
   | "weibo"
   | "economy"
   | "music"
-  | "movies";
+  | "movies"
+  | "books";
 
 const FRESH_LIVE_TTL_MS = 10 * 60 * 1000;
 const FRESH_FALLBACK_TTL_MS = 60 * 1000;
@@ -218,6 +221,11 @@ export function getInstantOrCachedFeed(): {
         sourceStatus: "fallback",
         fetchedFrom: "当月影视极速缓存",
       },
+      books: {
+        items: getFallbackHotBooks(ctx.monthSlug),
+        sourceStatus: "fallback",
+        fetchedFrom: "每月热门图书极速缓存",
+      },
       aesthetics: {
         painting,
         sourceStatus: "live",
@@ -255,6 +263,7 @@ export async function getCategorySection<K extends LazySectionId>(
         economy: () => fetchEconomyPolicyNews(ctx.iso),
         music: () => fetchMusicNewReleases(ctx.date, ctx.year),
         movies: () => fetchMoviesDoubanTop5(ctx.year, ctx.monthSlug, ctx.date),
+        books: () => fetchMonthlyHotBooks(ctx.monthSlug),
       };
 
       const data = (await fetchers[section]()) as { sourceStatus?: string };
@@ -348,13 +357,14 @@ export async function getDailyFeed(forceRefresh = false): Promise<DailyFeedPaylo
     return memoryCache.payload;
   }
 
-  const [techRes, weiboRes, economyRes, musicRes, moviesRes] =
+  const [techRes, weiboRes, economyRes, musicRes, moviesRes, booksRes] =
     await Promise.all([
       getCategorySection("tech", forceRefresh),
       getCategorySection("weibo", forceRefresh),
       getCategorySection("economy", forceRefresh),
       getCategorySection("music", forceRefresh),
       getCategorySection("movies", forceRefresh),
+      getCategorySection("books", forceRefresh),
     ]);
 
   const tech = techRes.data;
@@ -362,6 +372,7 @@ export async function getDailyFeed(forceRefresh = false): Promise<DailyFeedPaylo
   const economy = economyRes.data;
   const music = musicRes.data;
   const movies = moviesRes.data;
+  const books = booksRes.data;
 
   const painting = getDailyPainting(ctx.dayOfYear);
 
@@ -371,6 +382,7 @@ export async function getDailyFeed(forceRefresh = false): Promise<DailyFeedPaylo
     economy.sourceStatus,
     music.sourceStatus,
     movies.sourceStatus,
+    books.sourceStatus,
     "live" as const,
   ].filter((s) => s === "live").length;
 
@@ -388,6 +400,7 @@ export async function getDailyFeed(forceRefresh = false): Promise<DailyFeedPaylo
       economy,
       music,
       movies,
+      books,
       aesthetics: {
         painting,
         sourceStatus: "live",
@@ -444,6 +457,14 @@ export function buildDailyDigestMarkdown(feed: DailyFeedPayload): string {
       .map(
         (item) =>
           `${item.rank}. 【${item.mediaType}】《${item.title}》 — 豆瓣 ${item.doubanScore.toFixed(1)} 分`
+      ),
+    "",
+    `## 热门图书 · ${feed.monthLabel} 豆瓣每月热门榜`,
+    ...feed.categories.books.items
+      .slice(0, 5)
+      .map(
+        (item) =>
+          `${item.rank}. 《${item.title}》 — ${item.author}（豆瓣 ${item.doubanScore.toFixed(1)} 分）`
       ),
     "",
     `## 审美积累 · 今日名画：${p.title}（${p.artist}，${p.year}）`,

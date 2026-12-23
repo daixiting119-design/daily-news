@@ -4,6 +4,7 @@ export type NewsCategoryId =
   | "economy"
   | "music"
   | "movies"
+  | "books"
   | "aesthetics";
 
 export interface CategoryMeta {
@@ -98,6 +99,24 @@ export interface MovieMediaItem {
   isLive: boolean;
 }
 
+export interface BookHotItem {
+  id: string;
+  rank: number;
+  title: string;
+  author: string;
+  publisher: string;
+  pubDate: string;
+  doubanScore: number;
+  ratingCount: number;
+  trend?: "new" | "up" | "down" | "flat";
+  monthLabel: string;
+  tags: string[];
+  summary: string;
+  coverUrl?: string;
+  url: string;
+  isLive: boolean;
+}
+
 export interface AestheticPaintingItem {
   id: string;
   title: string;
@@ -151,6 +170,12 @@ export interface DailyFeedPayload {
         电视剧: MovieMediaItem[];
         动漫: MovieMediaItem[];
       };
+      sourceStatus: SourceStatus;
+      fetchedFrom: string;
+    };
+    books: {
+      items: BookHotItem[];
+      chartUpdatedAt?: string;
       sourceStatus: SourceStatus;
       fetchedFrom: string;
     };

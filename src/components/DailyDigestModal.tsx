@@ -53,6 +53,14 @@ function buildClientDigestText(feed: DailyFeedPayload): string {
           `${item.rank}. 【${item.mediaType}】《${item.title}》— 豆瓣 ${item.doubanScore.toFixed(1)} 分`
       ),
     "",
+    `【热门图书 · ${feed.monthLabel} 豆瓣每月热门榜】`,
+    ...(feed.categories.books?.items ?? [])
+      .slice(0, 5)
+      .map(
+        (item) =>
+          `${item.rank}. 《${item.title}》— ${item.author}（豆瓣 ${item.doubanScore.toFixed(1)} 分）`
+      ),
+    "",
     `【审美积累 · 今日名画】${p.title}（${p.artist}，${p.year}）`,
     `故事：${p.story}`,
     `解析：${p.analysis}`,

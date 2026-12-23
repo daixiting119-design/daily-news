@@ -37,6 +37,13 @@ export const CATEGORY_LIST: CategoryMeta[] = [
     ruleBadge: "当月新上映 · 豆瓣前 5",
   },
   {
+    id: "books",
+    name: "热门图书",
+    shortName: "图书 · 每月热门",
+    subtitle: "同步豆瓣每月热门图书榜，精选当月读者最热议的高分好书",
+    ruleBadge: "豆瓣每月热门",
+  },
+  {
     id: "aesthetics",
     name: "审美积累",
     shortName: "审美 · 每日名画",

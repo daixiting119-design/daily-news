@@ -695,6 +695,71 @@ export async function GET(req: NextRequest) {
       lyrics,
     };
   }
+  // 1b. Douban Monthly Hot Book full detail via mobile Rexxar API
+  else if (category === "books" && url.includes("book.douban.com/subject/")) {
+    const bookId = url.match(/subject\/(\d+)/)?.[1];
+    if (bookId) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 2400);
+        const res = await fetch(
+          `https://m.douban.com/rexxar/api/v2/book/${bookId}`,
+          {
+            signal: controller.signal,
+            headers: {
+              "User-Agent":
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+              Referer: `https://m.douban.com/book/subject/${bookId}/`,
+            },
+          }
+        ).finally(() => clearTimeout(timer));
+        if (res.ok) {
+          const b = (await res.json()) as {
+            title?: string;
+            intro?: string;
+            author?: string[];
+            translator?: string[];
+            press?: string[];
+            pubdate?: string[];
+            pages?: string[];
+            price?: string[];
+            isbn?: string;
+            pic?: { large?: string; normal?: string };
+            cover_url?: string;
+          };
+          const metaLine = [
+            b.author?.length ? `作者：${b.author.join(" / ")}` : "",
+            b.translator?.length ? `译者：${b.translator.join(" / ")}` : "",
+            b.press?.length ? `出版社：${b.press.join(" / ")}` : "",
+            b.pubdate?.length ? `出版时间：${b.pubdate[0]}` : "",
+            b.pages?.length ? `页数：${b.pages[0]}` : "",
+            b.price?.length ? `定价：${b.price[0]}` : "",
+            b.isbn ? `ISBN：${b.isbn}` : "",
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          const introParas = (b.intro || "")
+            .split(/\r?\n+/)
+            .map((p) => p.trim())
+            .filter((p) => p.length >= 6);
+          const paragraphs = [
+            ...(metaLine ? [metaLine] : []),
+            ...(introParas.length > 0 ? introParas : summary ? [summary] : []),
+          ];
+          const cover = b.pic?.large || b.cover_url || b.pic?.normal;
+          payload = {
+            ok: true,
+            mode: "full_article",
+            paragraphs,
+            images: cover ? [cover] : [],
+            sourceTitle: b.title || title || undefined,
+          };
+        }
+      } catch {
+        // fall through to summary fallback
+      }
+    }
+  }
   // 2. Hacker News discussion item (comments + target article body)
   else if (url.includes("news.ycombinator.com/item?id=")) {
     const hn = await fetchHackerNewsItemDetail(url, extractReadableFromUrl);

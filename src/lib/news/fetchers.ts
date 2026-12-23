@@ -1,4 +1,5 @@
 import {
+  BookHotItem,
   EconomyPolicyItem,
   MediaSubType,
   MovieMediaItem,
@@ -10,6 +11,7 @@ import {
 import { buildPlainTechCommentariesBatch } from "./commentary";
 import {
   getFallbackEconomyPolicies,
+  getFallbackHotBooks,
   getFallbackMoviesByType,
   getFallbackMusicReleases,
   getFallbackTechNews,
@@ -960,5 +962,222 @@ export async function fetchMoviesDoubanTop5(
     fetchedFrom: hasLive
       ? `豆瓣 & Bangumi ${monthSlug} 当月新上映榜`
       : `豆瓣 ${monthSlug} 当月新上映精选榜`,
+  };
+}
+
+// 6. 每月热门图书（严格同步豆瓣官方「每月热门图书榜」book_hot_monthly）
+interface DoubanBookRawItem {
+  id?: string;
+  title?: string;
+  card_subtitle?: string;
+  info?: string;
+  author?: string[];
+  press?: string[];
+  pubdate?: string[];
+  year?: string;
+  rating?: { value?: number; count?: number };
+  cover?: { url?: string };
+  cover_url?: string;
+  pic?: { large?: string; normal?: string };
+  description?: string;
+  recommended_reason?: string;
+  is_new?: boolean;
+  trend_up?: boolean;
+  trend_down?: boolean;
+}
+
+function parseBookMeta(raw: DoubanBookRawItem): {
+  author: string;
+  publisher: string;
+  pubDate: string;
+} {
+  let author = Array.isArray(raw.author) && raw.author.length > 0 ? raw.author.join(" / ") : "";
+  let publisher = Array.isArray(raw.press) && raw.press.length > 0 ? raw.press[0] : "";
+  let pubDate = Array.isArray(raw.pubdate) && raw.pubdate.length > 0 ? raw.pubdate[0] : "";
+
+  if ((!author || !publisher || !pubDate) && raw.info) {
+    const parts = raw.info.split("/").map((p) => p.trim()).filter(Boolean);
+    if (!author && parts[0]) author = parts[0];
+    if (!publisher && parts[1]) publisher = parts[1];
+    if (!pubDate && parts[2]) pubDate = parts[2];
+  }
+  if ((!author || !publisher || !pubDate) && raw.card_subtitle) {
+    const parts = raw.card_subtitle.split("/").map((p) => p.trim()).filter(Boolean);
+    if (!author && parts[0]) author = parts[0];
+    if (!pubDate && parts[1]) pubDate = parts[1];
+    if (!publisher && parts[2]) publisher = parts[2];
+  }
+
+  return {
+    author: author || "豆瓣热门作者",
+    publisher: publisher || "出版社",
+    pubDate: pubDate || raw.year || "",
+  };
+}
+
+async function fetchDoubanBookIntro(
+  bookId: string
+): Promise<{ intro?: string; tags?: string[] } | null> {
+  try {
+    const res = await fetchWithTimeout(
+      `https://m.douban.com/rexxar/api/v2/book/${bookId}`,
+      1300,
+      {
+        "User-Agent": MOBILE_SAFARI_UA,
+        Referer: `https://m.douban.com/book/subject/${bookId}/`,
+      }
+    );
+    if (!res.ok) return null;
+    const j = (await res.json()) as {
+      intro?: string;
+      tags?: Array<{ name?: string } | string>;
+    };
+    const intro = (j.intro || "").replace(/\s+/g, " ").trim();
+    const tags = (j.tags ?? [])
+      .map((t) => (typeof t === "string" ? t : t?.name || ""))
+      .filter(Boolean)
+      .slice(0, 3);
+    return { intro: intro || undefined, tags };
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchMonthlyHotBooks(monthSlug: string): Promise<{
+  items: BookHotItem[];
+  chartUpdatedAt?: string;
+  sourceStatus: SourceStatus;
+  fetchedFrom: string;
+}> {
+  try {
+    let rawItems: DoubanBookRawItem[] = [];
+    let chartUpdatedAt = "";
+
+    // 1) Primary: Official Douban Monthly Popular Books collection (`book_hot_monthly`)
+    const res = await fetchWithTimeout(
+      "https://m.douban.com/rexxar/api/v2/subject_collection/book_hot_monthly/items?start=0&count=10",
+      2200,
+      {
+        "User-Agent": MOBILE_SAFARI_UA,
+        Referer: "https://m.douban.com/book/",
+      }
+    ).catch(() => null);
+
+    if (res?.ok) {
+      const json = (await res.json()) as {
+        subject_collection?: { updated_at?: string };
+        subject_collection_items?: DoubanBookRawItem[];
+      };
+      rawItems = Array.isArray(json.subject_collection_items)
+        ? json.subject_collection_items
+        : [];
+      chartUpdatedAt = json.subject_collection?.updated_at || "";
+    }
+
+    // 2) Secondary backup: Douban Book home modules JSON (embeds `book_hot_monthly`)
+    if (rawItems.length < 5) {
+      const modRes = await fetchWithTimeout(
+        "https://m.douban.com/rexxar/api/v2/book/modules?for_mobile=1",
+        2200,
+        {
+          "User-Agent": MOBILE_SAFARI_UA,
+          Referer: "https://m.douban.com/book/",
+        }
+      ).catch(() => null);
+      if (modRes?.ok) {
+        const mj = (await modRes.json()) as {
+          modules?: Array<{
+            module_name?: string;
+            data?: {
+              selected_collections?: Array<{
+                id?: string;
+                updated_at?: string;
+                items?: DoubanBookRawItem[];
+              }>;
+            };
+          }>;
+        };
+        const selected = mj.modules?.find(
+          (m) => m.module_name === "book_selected_collections"
+        );
+        const monthly = selected?.data?.selected_collections?.find(
+          (c) => c.id === "book_hot_monthly"
+        );
+        if (monthly?.items && monthly.items.length >= 3) {
+          rawItems = monthly.items;
+          chartUpdatedAt = monthly.updated_at || chartUpdatedAt;
+        }
+      }
+    }
+
+    const topRaw = rawItems.filter((x) => x?.id && x?.title).slice(0, 10);
+
+    if (topRaw.length >= 3) {
+      // Enrich top 8 books in parallel with authentic Douban intro & tags (fast 1.3s cap)
+      const detailList = await Promise.all(
+        topRaw.map((item, idx) =>
+          idx < 8 && item.id ? fetchDoubanBookIntro(String(item.id)) : Promise.resolve(null)
+        )
+      );
+
+      const items: BookHotItem[] = topRaw.map((raw, idx) => {
+        const id = String(raw.id);
+        const meta = parseBookMeta(raw);
+        const score = Number((raw.rating?.value ?? 0).toFixed(1));
+        const ratingCount = raw.rating?.count ?? 0;
+        const detail = detailList[idx];
+        const trend: BookHotItem["trend"] = raw.is_new
+          ? "new"
+          : raw.trend_up
+            ? "up"
+            : raw.trend_down
+              ? "down"
+              : "flat";
+        const baseIntro =
+          detail?.intro ||
+          raw.recommended_reason?.trim() ||
+          raw.description?.trim() ||
+          "";
+        const summary = baseIntro
+          ? `${baseIntro.slice(0, 88)}${baseIntro.length > 88 ? "…" : ""}`
+          : `${monthSlug} 豆瓣每月热门图书榜第 ${idx + 1} 位，由 ${meta.author} 著、${meta.publisher}出版（${ratingCount > 0 ? `${ratingCount.toLocaleString()} 人评价` : "当月热议"}）。`;
+
+        return {
+          id: `book-${id}`,
+          rank: idx + 1,
+          title: String(raw.title).trim(),
+          author: meta.author,
+          publisher: meta.publisher,
+          pubDate: meta.pubDate,
+          doubanScore: score,
+          ratingCount,
+          trend,
+          monthLabel: monthSlug,
+          tags:
+            detail?.tags && detail.tags.length > 0
+              ? detail.tags
+              : [trend === "new" ? "当月新上榜" : `${monthSlug}热门`],
+          summary,
+          coverUrl: raw.cover?.url || raw.cover_url || raw.pic?.large || raw.pic?.normal,
+          url: `https://book.douban.com/subject/${id}/`,
+          isLive: true,
+        };
+      });
+
+      return {
+        items,
+        chartUpdatedAt: chartUpdatedAt || undefined,
+        sourceStatus: "live",
+        fetchedFrom: `豆瓣 ${monthSlug} 每月热门图书榜（实时）`,
+      };
+    }
+  } catch {
+    // fall through to curated current-month fallback
+  }
+
+  return {
+    items: getFallbackHotBooks(monthSlug),
+    sourceStatus: "fallback",
+    fetchedFrom: `豆瓣 ${monthSlug} 每月热门图书精选榜`,
   };
 }

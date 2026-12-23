@@ -15,6 +15,7 @@ const VALID_SECTIONS = new Set<LazySectionId>([
   "economy",
   "music",
   "movies",
+  "books",
 ]);
 
 export async function GET(request: NextRequest) {
