@@ -30,6 +30,7 @@ import {
   MovieMediaItem,
   MusicReleaseItem,
   NewsCategoryId,
+  SteamGameItem,
   TechNewsItem,
   WeiboHotItem,
 } from "@/lib/types";
@@ -76,6 +77,7 @@ const CATEGORY_LABELS: Record<NewsCategoryId, string> = {
   music: "音乐新声",
   movies: "当月影视",
   books: "热门图书",
+  games: "热门游戏",
   aesthetics: "审美积累",
 };
 
@@ -172,6 +174,7 @@ export function ArticleDetailClient({
       "music",
       "movies",
       "books",
+      "games",
       "aesthetics",
     ].includes(categoryParam)
       ? categoryParam
@@ -184,6 +187,7 @@ export function ArticleDetailClient({
     | MusicReleaseItem
     | MovieMediaItem
     | BookHotItem
+    | SteamGameItem
     | AestheticPaintingItem
     | undefined;
 
@@ -473,6 +477,21 @@ export function ArticleDetailClient({
           }),
         }));
     }
+    if (activeCategory === "games") {
+      return (feed.categories.games?.items ?? [])
+        .filter((x) => x.id !== idParam)
+        .slice(0, 4)
+        .map((x) => ({
+          id: x.id,
+          title: x.title,
+          meta: `${x.reviewLabel}${x.positivePercent > 0 ? ` ${x.positivePercent}%` : ""} · ${x.priceText}`,
+          href: buildArticleDetailHref("games", x.id, {
+            title: x.title,
+            url: x.url,
+            source: "Steam 当月热门",
+          }),
+        }));
+    }
     return [];
   }, [activeCategory, feed, idParam]);
 
@@ -481,6 +500,7 @@ export function ArticleDetailClient({
   const econItem = activeCategory === "economy" && item && "authority" in item ? (item as EconomyPolicyItem) : null;
   const movieItem = activeCategory === "movies" && item && "mediaType" in item ? (item as MovieMediaItem) : null;
   const bookItem = activeCategory === "books" && item && "publisher" in item ? (item as BookHotItem) : null;
+  const gameItem = activeCategory === "games" && item && "appId" in item ? (item as SteamGameItem) : null;
   const musicItem = activeCategory === "music" && item && "artist" in item ? (item as MusicReleaseItem) : null;
   const artItem = activeCategory === "aesthetics" && item && "museum" in item ? (item as AestheticPaintingItem) : null;
 
@@ -592,6 +612,12 @@ export function ArticleDetailClient({
               豆瓣 {bookItem.doubanScore.toFixed(1)} · 每月热门图书
             </span>
           )}
+          {gameItem && (
+            <span className="bg-sky-700 px-2 py-0.5 font-mono text-[11px] font-bold text-white">
+              Steam {gameItem.reviewLabel}
+              {gameItem.positivePercent > 0 ? ` ${gameItem.positivePercent}%` : ""} · {gameItem.priceText}
+            </span>
+          )}
         </div>
 
         {/* Headline */}
@@ -619,6 +645,17 @@ export function ArticleDetailClient({
                 <span>
                   {bookItem.author} · {bookItem.publisher}
                   {bookItem.pubDate ? ` · ${bookItem.pubDate}` : ""}
+                </span>
+              </>
+            )}
+            {gameItem && (
+              <>
+                <span>·</span>
+                <span>
+                  {gameItem.releaseDate} 发售 · {gameItem.developer}
+                  {gameItem.reviewCount > 0
+                    ? ` · ${gameItem.reviewCount.toLocaleString()} 篇评测`
+                    : ""}
                 </span>
               </>
             )}

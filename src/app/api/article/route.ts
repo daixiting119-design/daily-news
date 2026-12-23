@@ -781,6 +781,109 @@ export async function GET(req: NextRequest) {
       };
     }
   }
+  // 1c. Steam Game full detail via official Steam Store appdetails API
+  else if (category === "games" && url.includes("store.steampowered.com/app/")) {
+    const appId = url.match(/\/app\/(\d+)/)?.[1];
+    if (appId) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3000);
+        const res = await fetch(
+          `https://store.steampowered.com/api/appdetails?appids=${appId}&l=schinese&cc=cn`,
+          {
+            signal: controller.signal,
+            headers: {
+              "User-Agent":
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+              "Accept-Language": "zh-CN,zh;q=0.9",
+            },
+          }
+        ).finally(() => clearTimeout(timer));
+        if (res.ok) {
+          const json = (await res.json()) as Record<
+            string,
+            {
+              success?: boolean;
+              data?: {
+                name?: string;
+                short_description?: string;
+                about_the_game?: string;
+                developers?: string[];
+                publishers?: string[];
+                genres?: Array<{ description?: string }>;
+                release_date?: { date?: string };
+                price_overview?: { final_formatted?: string; discount_percent?: number };
+                is_free?: boolean;
+                header_image?: string;
+                screenshots?: Array<{ path_full?: string; path_thumbnail?: string }>;
+              };
+            }
+          >;
+          const g = json?.[appId]?.data;
+          if (g) {
+            const metaLine = [
+              g.developers?.length ? `开发商：${g.developers.join(" / ")}` : "",
+              g.publishers?.length ? `发行商：${g.publishers.join(" / ")}` : "",
+              g.release_date?.date ? `发售日期：${g.release_date.date}` : "",
+              g.genres?.length
+                ? `类型：${g.genres.map((x) => x.description).filter(Boolean).join(" / ")}`
+                : "",
+              g.is_free
+                ? "价格：免费游玩"
+                : g.price_overview?.final_formatted
+                  ? `国区价格：${g.price_overview.final_formatted}${
+                      g.price_overview.discount_percent
+                        ? `（-${g.price_overview.discount_percent}%）`
+                        : ""
+                    }`
+                  : "",
+            ]
+              .filter(Boolean)
+              .join(" · ");
+
+            const aboutText = (g.about_the_game || g.short_description || "")
+              .replace(/<br\s*\/?>/gi, "\n")
+              .replace(/<\/(p|div|li|h[1-6])>/gi, "\n")
+              .replace(/<[^>]+>/g, " ");
+            const rawParas = decodeHtmlEntities(aboutText)
+              .split(/\n+/)
+              .map((p) => p.replace(/\s+/g, " ").trim())
+              .filter((p) => p.length >= 12)
+              .slice(0, 14);
+
+            let finalParas = rawParas;
+            let originalParagraphs: string[] | undefined;
+            if (rawParas.length > 0 && !hasChinese(rawParas.slice(0, 3).join(" "))) {
+              originalParagraphs = rawParas.slice(0, 10);
+              finalParas = await translateBatchToChinese(originalParagraphs);
+            }
+
+            const paragraphs = [
+              ...(metaLine ? [metaLine] : []),
+              ...(finalParas.length > 0 ? finalParas : summary ? [summary] : []),
+            ];
+            const images = [
+              ...(g.header_image ? [g.header_image] : []),
+              ...(g.screenshots ?? [])
+                .slice(0, 4)
+                .map((s) => s.path_thumbnail || s.path_full || "")
+                .filter(Boolean),
+            ];
+            payload = {
+              ok: true,
+              mode: "full_article",
+              paragraphs,
+              originalParagraphs,
+              images,
+              sourceTitle: g.name || title || undefined,
+            };
+          }
+        }
+      } catch {
+        // fall through
+      }
+    }
+  }
   // 2. Hacker News discussion item (comments + target article body)
   else if (url.includes("news.ycombinator.com/item?id=")) {
     const hn = await fetchHackerNewsItemDetail(url, extractReadableFromUrl);

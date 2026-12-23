@@ -43,9 +43,10 @@ export function findItemInFeed(
         "music",
         "movies",
         "books",
+        "games",
         "aesthetics",
       ]
-    : ["tech", "weibo", "economy", "music", "movies", "books", "aesthetics"];
+    : ["tech", "weibo", "economy", "music", "movies", "books", "games", "aesthetics"];
 
   const visited = new Set<NewsCategoryId>();
   for (const cat of searchOrder) {
@@ -76,6 +77,9 @@ export function findItemInFeed(
     } else if (cat === "books") {
       const hit = feed.categories.books?.items.find((x) => x.id === id);
       if (hit) return { category: "books", categoryLabel: "热门图书", item: hit };
+    } else if (cat === "games") {
+      const hit = feed.categories.games?.items.find((x) => x.id === id);
+      if (hit) return { category: "games", categoryLabel: "热门游戏", item: hit };
     } else if (cat === "aesthetics") {
       const p = feed.categories.aesthetics.painting;
       if (p && p.id === id) {

@@ -5,6 +5,7 @@ export type NewsCategoryId =
   | "music"
   | "movies"
   | "books"
+  | "games"
   | "aesthetics";
 
 export interface CategoryMeta {
@@ -117,6 +118,26 @@ export interface BookHotItem {
   isLive: boolean;
 }
 
+export interface SteamGameItem {
+  id: string;
+  appId: number;
+  rank: number;
+  title: string;
+  developer: string;
+  releaseDate: string;
+  releaseMonth: string;
+  reviewLabel: string;
+  positivePercent: number;
+  reviewCount: number;
+  priceText: string;
+  originalPriceText?: string;
+  discountPercent?: number;
+  summary: string;
+  coverUrl: string;
+  url: string;
+  isLive: boolean;
+}
+
 export interface AestheticPaintingItem {
   id: string;
   title: string;
@@ -176,6 +197,11 @@ export interface DailyFeedPayload {
     books: {
       items: BookHotItem[];
       chartUpdatedAt?: string;
+      sourceStatus: SourceStatus;
+      fetchedFrom: string;
+    };
+    games: {
+      items: SteamGameItem[];
       sourceStatus: SourceStatus;
       fetchedFrom: string;
     };

@@ -54,12 +54,16 @@ const BooksHotSection = dynamic(
   () => import("./sections/BooksHotSection").then((m) => m.BooksHotSection),
   { ssr: true }
 );
+const GamesSteamSection = dynamic(
+  () => import("./sections/GamesSteamSection").then((m) => m.GamesSteamSection),
+  { ssr: true }
+);
 const AestheticsSection = dynamic(
   () => import("./sections/AestheticsSection").then((m) => m.AestheticsSection),
   { ssr: true }
 );
 
-type LazySectionId = "tech" | "weibo" | "economy" | "music" | "movies" | "books";
+type LazySectionId = "tech" | "weibo" | "economy" | "music" | "movies" | "books" | "games";
 type ActiveTab = "all" | NewsCategoryId | "bookmarks";
 
 interface SavedBookmark {
@@ -81,6 +85,7 @@ const ALL_LAZY_SECTIONS: LazySectionId[] = [
   "music",
   "movies",
   "books",
+  "games",
 ];
 
 function createEmptyLoadedMap(defaultVal: boolean): Record<LazySectionId, boolean> {
@@ -91,6 +96,7 @@ function createEmptyLoadedMap(defaultVal: boolean): Record<LazySectionId, boolea
     music: defaultVal,
     movies: defaultVal,
     books: defaultVal,
+    games: defaultVal,
   };
 }
 
@@ -251,6 +257,7 @@ export function NewsDashboard({
               nextCategories.music.sourceStatus,
               nextCategories.movies.sourceStatus,
               nextCategories.books?.sourceStatus,
+              nextCategories.games?.sourceStatus,
               nextCategories.aesthetics.sourceStatus,
             ].filter((s) => s === "live").length;
             return {
@@ -314,6 +321,7 @@ export function NewsDashboard({
             if (
               cached?.categories &&
               cached.categories.books &&
+              cached.categories.games &&
               cached.date === initialFeed.date
             ) {
               restoredFromDetailRef.current = true;
@@ -360,6 +368,7 @@ export function NewsDashboard({
         void loadSection("music");
         void loadSection("movies");
         void loadSection("books");
+        void loadSection("games");
       }, 350);
     }
     return () => {
@@ -639,6 +648,16 @@ export function NewsDashboard({
         .includes(q)
     );
   }, [feed.categories.books, q]);
+
+  const filteredGames = useMemo(() => {
+    const list = feed.categories.games?.items ?? [];
+    if (!q) return list;
+    return list.filter((g) =>
+      `${g.title} ${g.developer} ${g.reviewLabel} ${g.summary} ${g.priceText}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [feed.categories.games, q]);
 
   const filteredMovies = useMemo(() => {
     if (!q) return feed.categories.movies;
@@ -1005,6 +1024,29 @@ export function NewsDashboard({
               />
             </LazySectionSlot>
 
+            {/* Row 5c (Lazy-loaded): Monthly Popular Steam Games */}
+            <LazySectionSlot
+              sectionId="games"
+              title="热门游戏"
+              isLoaded={loadedSections.games}
+              rows={4}
+              gridCols={2}
+              onVisible={loadSection}
+            >
+              <GamesSteamSection
+                items={filteredGames}
+                monthLabel={feed.monthLabel}
+                sourceStatus={feed.categories.games?.sourceStatus ?? "fallback"}
+                fetchedFrom={
+                  feed.categories.games?.fetchedFrom ?? "Steam 当月热门新游榜"
+                }
+                compact
+                bookmarks={bookmarkIds}
+                onToggleBookmark={toggleBookmark}
+                onViewAll={() => setActiveTab("games")}
+              />
+            </LazySectionSlot>
+
             {/* Row 6: Aesthetics Daily Masterpiece */}
             <AestheticsSection
               painting={feed.categories.aesthetics.painting}
@@ -1104,6 +1146,22 @@ export function NewsDashboard({
             <SectionSkeleton title="热门图书" rows={6} gridCols={2} />
           ))}
 
+        {activeTab === "games" &&
+          (loadedSections.games ? (
+            <GamesSteamSection
+              items={filteredGames}
+              monthLabel={feed.monthLabel}
+              sourceStatus={feed.categories.games?.sourceStatus ?? "fallback"}
+              fetchedFrom={
+                feed.categories.games?.fetchedFrom ?? "Steam 当月热门新游榜"
+              }
+              bookmarks={bookmarkIds}
+              onToggleBookmark={toggleBookmark}
+            />
+          ) : (
+            <SectionSkeleton title="热门游戏" rows={6} gridCols={2} />
+          ))}
+
         {activeTab === "aesthetics" && (
           <AestheticsSection
             painting={feed.categories.aesthetics.painting}
@@ -1172,9 +1230,11 @@ export function NewsDashboard({
                                   ? "movies"
                                   : item.id.startsWith("book-")
                                     ? "books"
-                                    : item.id.startsWith("art-")
-                                      ? "aesthetics"
-                                      : "tech",
+                                    : item.id.startsWith("steam-")
+                                      ? "games"
+                                      : item.id.startsWith("art-")
+                                        ? "aesthetics"
+                                        : "tech",
                           item.id,
                           {
                             title: item.title,
@@ -1200,9 +1260,11 @@ export function NewsDashboard({
                                   ? "movies"
                                   : item.id.startsWith("book-")
                                     ? "books"
-                                    : item.id.startsWith("art-")
-                                      ? "aesthetics"
-                                      : "tech",
+                                    : item.id.startsWith("steam-")
+                                      ? "games"
+                                      : item.id.startsWith("art-")
+                                        ? "aesthetics"
+                                        : "tech",
                           item.id,
                           {
                             title: item.title,
@@ -1235,7 +1297,7 @@ export function NewsDashboard({
       <footer className="mx-auto mt-14 max-w-7xl border-t border-slate-200 px-4 pt-6 text-center text-xs text-slate-400 dark:border-slate-800 sm:px-6 lg:px-8">
         <p>每日速递 · DAILY PULSE — 运行于 Cloudflare Workers</p>
         <p className="mt-1">
-          科技前沿（中文简评） · 微博热搜前十 · 国内经济文件 · 音乐新歌完整版 · 当月新上映豆瓣前五 · 每月热门图书 · 审美积累每日名画
+          科技前沿（中文简评） · 微博热搜前十 · 国内经济文件 · 音乐新歌完整版 · 当月新上映豆瓣前五 · 每月热门图书 · Steam 当月热门游戏 · 审美积累每日名画
         </p>
       </footer>
 

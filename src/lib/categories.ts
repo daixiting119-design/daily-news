@@ -44,6 +44,13 @@ export const CATEGORY_LIST: CategoryMeta[] = [
     ruleBadge: "豆瓣每月热门",
   },
   {
+    id: "games",
+    name: "热门游戏",
+    shortName: "游戏 · Steam当月",
+    subtitle: "同步 Steam 当月发售热门游戏，呈现好评率、评测数、国区价格与简介",
+    ruleBadge: "Steam 当月热门",
+  },
+  {
     id: "aesthetics",
     name: "审美积累",
     shortName: "审美 · 每日名画",

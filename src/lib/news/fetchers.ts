@@ -5,6 +5,7 @@ import {
   MovieMediaItem,
   MusicReleaseItem,
   SourceStatus,
+  SteamGameItem,
   TechNewsItem,
   WeiboHotItem,
 } from "../types";
@@ -14,6 +15,7 @@ import {
   getFallbackHotBooks,
   getFallbackMoviesByType,
   getFallbackMusicReleases,
+  getFallbackSteamGames,
   getFallbackTechNews,
   getFallbackWeiboTop10,
 } from "./fallback";
@@ -31,7 +33,7 @@ import {
   fetchRssFeed,
   fetchWithTimeout,
 } from "./rss";
-import { translateBatchToChinese } from "./translate";
+import { hasChinese, translateBatchToChinese } from "./translate";
 
 // 1. 科技资讯（主要是 AI 的前沿动态，全部翻译为中文）
 export async function fetchTechAiNews(todayIso: string): Promise<{
@@ -1216,5 +1218,268 @@ export async function fetchMonthlyHotBooks(monthSlug: string): Promise<{
     items: getFallbackHotBooks(monthSlug),
     sourceStatus: "fallback",
     fetchedFrom: `豆瓣 ${monthSlug} 每月热门图书精选榜`,
+  };
+}
+
+// 7. 热门游戏（严格同步 Steam 当月发售热门游戏：explore/new + IStoreBrowseService 官方接口）
+interface SteamStoreBrowseItem {
+  appid?: number;
+  type?: number;
+  visible?: boolean;
+  name?: string;
+  is_free?: boolean;
+  content_descriptorids?: number[];
+  release?: {
+    steam_release_date?: number;
+    is_coming_soon?: boolean;
+  };
+  reviews?: {
+    summary_filtered?: {
+      review_count?: number;
+      percent_positive?: number;
+      review_score_label?: string;
+    };
+  };
+  basic_info?: {
+    short_description?: string;
+    developers?: Array<{ name?: string }>;
+    publishers?: Array<{ name?: string }>;
+  };
+  assets?: {
+    asset_url_format?: string;
+    header?: string;
+    main_capsule?: string;
+  };
+  best_purchase_option?: {
+    formatted_final_price?: string;
+    formatted_original_price?: string;
+    discount_pct?: number;
+  };
+}
+
+function formatSteamReleaseDateYmd(unixSeconds?: number): string {
+  if (!unixSeconds || !Number.isFinite(unixSeconds)) return "";
+  try {
+    // Convert to China timezone (UTC+8) so release month aligns cleanly with user's calendar
+    const d = new Date((unixSeconds + 8 * 3600) * 1000);
+    return d.toISOString().slice(0, 10);
+  } catch {
+    return "";
+  }
+}
+
+function buildSteamCoverUrl(item: SteamStoreBrowseItem): string {
+  const appId = item.appid ?? 0;
+  const fmt = item.assets?.asset_url_format;
+  const file = item.assets?.header || item.assets?.main_capsule;
+  if (fmt && file) {
+    return `https://shared.fastly.steamstatic.com/store_item_assets/${fmt.replace("${FILENAME}", file)}`;
+  }
+  return `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`;
+}
+
+export async function fetchMonthlySteamGames(
+  monthSlug: string,
+  todayDate = ""
+): Promise<{
+  items: SteamGameItem[];
+  sourceStatus: SourceStatus;
+  fetchedFrom: string;
+}> {
+  try {
+    // 1) Discover trending current-month game appids in parallel from Steam Explore New + Popular Query
+    const popQueryInput = JSON.stringify({
+      query: {
+        start: 0,
+        count: 30,
+        sort: 12,
+        filters: {
+          released_only: true,
+          type_filters: { include_games: true },
+        },
+      },
+      context: { language: "schinese", country_code: "CN", steam_realm: 1 },
+      data_request: {
+        include_basic_info: true,
+        include_reviews: true,
+        include_release: true,
+        include_assets: true,
+      },
+    });
+
+    const [exploreHtml, popQueryJson] = await Promise.all([
+      fetchWithTimeout("https://store.steampowered.com/explore/new/?l=schinese&cc=cn", 2400, {
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+      })
+        .then((r) => (r.ok ? r.text() : ""))
+        .catch(() => ""),
+      fetchWithTimeout(
+        `https://api.steampowered.com/IStoreQueryService/Query/v1/?input_json=${encodeURIComponent(popQueryInput)}`,
+        2400
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ]);
+
+    const exploreIds = Array.from(
+      new Set(
+        [...exploreHtml.matchAll(/data-ds-appid="(\d+)"/g)]
+          .map((m) => Number.parseInt(m[1], 10))
+          .filter((n) => Number.isFinite(n) && n > 0)
+      )
+    ).slice(0, 32);
+
+    const hydratedById = new Map<number, SteamStoreBrowseItem>();
+
+    // Collect any current-month games already returned by Popular Query
+    const popItems: SteamStoreBrowseItem[] = Array.isArray(popQueryJson?.response?.store_items)
+      ? popQueryJson.response.store_items
+      : [];
+    for (const it of popItems) {
+      if (it?.appid) hydratedById.set(it.appid, it);
+    }
+
+    // Batch-hydrate all Explore New appids in ONE single Steam Store Browse API call
+    const missingIds = exploreIds.filter((id) => !hydratedById.has(id));
+    if (missingIds.length > 0) {
+      const browseInput = JSON.stringify({
+        ids: missingIds.map((appid) => ({ appid })),
+        context: { language: "schinese", country_code: "CN", steam_realm: 1 },
+        data_request: {
+          include_basic_info: true,
+          include_reviews: true,
+          include_release: true,
+          include_assets: true,
+        },
+      });
+      const browseJson = await fetchWithTimeout(
+        `https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(browseInput)}`,
+        2600
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+
+      const browseItems: SteamStoreBrowseItem[] = Array.isArray(browseJson?.response?.store_items)
+        ? browseJson.response.store_items
+        : [];
+      for (const it of browseItems) {
+        if (it?.appid) hydratedById.set(it.appid, it);
+      }
+    }
+
+    // Strictly filter to released games in current month (`YYYY-MM`), excluding adult-only NSFW titles
+    const maxDate = todayDate && todayDate.startsWith(monthSlug) ? todayDate : `${monthSlug}-31`;
+    const candidates: Array<{ item: SteamStoreBrowseItem; releaseDate: string; score: number }> = [];
+
+    for (const item of hydratedById.values()) {
+      if (!item.appid || !item.name || item.visible === false) continue;
+      if (typeof item.type === "number" && item.type !== 0) continue; // 0 = game
+      if (item.release?.is_coming_soon) continue;
+      const descriptors = item.content_descriptorids ?? [];
+      if (descriptors.includes(3) || descriptors.includes(4)) continue; // Exclude explicit adult-only content
+
+      const releaseDate = formatSteamReleaseDateYmd(item.release?.steam_release_date);
+      if (!releaseDate.startsWith(monthSlug) || releaseDate > maxDate) continue;
+
+      const revCount = item.reviews?.summary_filtered?.review_count ?? 0;
+      const posPct = item.reviews?.summary_filtered?.percent_positive ?? 0;
+      // Popularity score emphasizes real player review volume weighted by positive sentiment
+      const score = revCount * (0.6 + (posPct / 100) * 0.6);
+      candidates.push({ item, releaseDate, score });
+    }
+
+    // Prefer games with actual player reviews first
+    const reviewed = candidates.filter(
+      (c) => (c.item.reviews?.summary_filtered?.review_count ?? 0) >= 20
+    );
+    const ranked = (reviewed.length >= 4 ? reviewed : candidates)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 8);
+
+    if (ranked.length >= 3) {
+      const rawDescs = ranked.map((c) =>
+        (c.item.basic_info?.short_description || "").replace(/\s+/g, " ").trim().slice(0, 140)
+      );
+      const needsTransIndices = rawDescs
+        .map((d, i) => ({ d, i }))
+        .filter((x) => x.d.length >= 12 && !hasChinese(x.d));
+
+      const translatedMap = new Map<number, string>();
+      if (needsTransIndices.length > 0) {
+        const cnList = await translateBatchToChinese(needsTransIndices.map((x) => x.d));
+        needsTransIndices.forEach((x, pos) => {
+          if (cnList[pos]) translatedMap.set(x.i, cnList[pos]);
+        });
+      }
+
+      const items: SteamGameItem[] = ranked.map(({ item, releaseDate }, idx) => {
+        const appId = item.appid!;
+        const rev = item.reviews?.summary_filtered;
+        const reviewCount = rev?.review_count ?? 0;
+        const positivePercent = rev?.percent_positive ?? 0;
+        const reviewLabel =
+          rev?.review_score_label && reviewCount > 0
+            ? rev.review_score_label
+            : reviewCount > 0
+              ? `${positivePercent}% 好评`
+              : "当月新游";
+
+        const opt = item.best_purchase_option;
+        const priceText = item.is_free
+          ? "免费游玩"
+          : opt?.formatted_final_price || "查看 Steam";
+        const discountPercent =
+          opt?.discount_pct && opt.discount_pct > 0 ? opt.discount_pct : undefined;
+        const originalPriceText =
+          discountPercent && opt?.formatted_original_price
+            ? opt.formatted_original_price
+            : undefined;
+
+        const developer =
+          item.basic_info?.developers?.map((d) => d.name?.trim()).filter(Boolean).slice(0, 2).join(" / ") ||
+          item.basic_info?.publishers?.[0]?.name?.trim() ||
+          "Steam 开发者";
+
+        const rawDesc = rawDescs[idx];
+        const finalDesc = translatedMap.get(idx) || rawDesc;
+        const summary = finalDesc
+          ? `${finalDesc.slice(0, 90)}${finalDesc.length > 90 ? "…" : ""}`
+          : `${releaseDate} 发售的 Steam 当月热门新游，当前收获 ${reviewCount.toLocaleString()} 篇玩家评测（${reviewLabel}）。`;
+
+        return {
+          id: `steam-${appId}`,
+          appId,
+          rank: idx + 1,
+          title: item.name!.trim(),
+          developer,
+          releaseDate,
+          releaseMonth: monthSlug,
+          reviewLabel,
+          positivePercent,
+          reviewCount,
+          priceText,
+          originalPriceText,
+          discountPercent,
+          summary,
+          coverUrl: buildSteamCoverUrl(item),
+          url: `https://store.steampowered.com/app/${appId}/`,
+          isLive: true,
+        };
+      });
+
+      return {
+        items,
+        sourceStatus: "live",
+        fetchedFrom: `Steam ${monthSlug} 当月热门新游榜（实时）`,
+      };
+    }
+  } catch {
+    // fall through
+  }
+
+  return {
+    items: getFallbackSteamGames(monthSlug),
+    sourceStatus: "fallback",
+    fetchedFrom: `Steam ${monthSlug} 当月热门游戏精选榜`,
   };
 }
