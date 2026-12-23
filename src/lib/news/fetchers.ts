@@ -1021,7 +1021,7 @@ async function fetchDoubanBookIntro(
   try {
     const res = await fetchWithTimeout(
       `https://m.douban.com/rexxar/api/v2/book/${bookId}`,
-      1300,
+      2000,
       {
         "User-Agent": MOBILE_SAFARI_UA,
         Referer: `https://m.douban.com/book/subject/${bookId}/`,
@@ -1043,6 +1043,37 @@ async function fetchDoubanBookIntro(
   }
 }
 
+function parseDoubanBookChartHtml(html: string): DoubanBookRawItem[] {
+  const out: DoubanBookRawItem[] = [];
+  const seen = new Set<string>();
+  const liMatches = html.match(/<li class="media clearfix">[\s\S]*?<\/li>/g) ?? [];
+  for (const li of liMatches) {
+    const idMatch = li.match(/book\.douban\.com\/subject\/(\d+)\//);
+    const titleMatch = li.match(/class="fleft"[^>]*>([\s\S]*?)<\/a>/);
+    if (!idMatch?.[1] || !titleMatch?.[1]) continue;
+    const id = idMatch[1];
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const title = stripHtml(titleMatch[1]).trim();
+    const cover = li.match(/<img[^>]+src="([^"]+)"/i)?.[1] || "";
+    const infoMatch = li.match(/<p class="subject-abstract[^"]*">([\s\S]*?)<\/p>/i);
+    const info = infoMatch?.[1] ? stripHtml(infoMatch[1]).trim() : "";
+    const rateMatch = li.match(/class="font-small color-red[^"]*">([\d.]+)<\/span>/i);
+    const countMatch = li.match(/\((\d+)人评价\)/);
+    const score = rateMatch?.[1] ? Number.parseFloat(rateMatch[1]) : 0;
+    const count = countMatch?.[1] ? Number.parseInt(countMatch[1], 10) : 0;
+    out.push({
+      id,
+      title,
+      info,
+      rating: { value: Number.isFinite(score) ? score : 0, count },
+      cover_url: cover,
+    });
+    if (out.length >= 10) break;
+  }
+  return out;
+}
+
 export async function fetchMonthlyHotBooks(monthSlug: string): Promise<{
   items: BookHotItem[];
   chartUpdatedAt?: string;
@@ -1053,70 +1084,76 @@ export async function fetchMonthlyHotBooks(monthSlug: string): Promise<{
     let rawItems: DoubanBookRawItem[] = [];
     let chartUpdatedAt = "";
 
-    // 1) Primary: Official Douban Monthly Popular Books collection (`book_hot_monthly`)
-    const res = await fetchWithTimeout(
-      "https://m.douban.com/rexxar/api/v2/subject_collection/book_hot_monthly/items?start=0&count=10",
-      2200,
-      {
-        "User-Agent": MOBILE_SAFARI_UA,
-        Referer: "https://m.douban.com/book/",
-      }
-    ).catch(() => null);
-
-    if (res?.ok) {
-      const json = (await res.json()) as {
-        subject_collection?: { updated_at?: string };
-        subject_collection_items?: DoubanBookRawItem[];
-      };
-      rawItems = Array.isArray(json.subject_collection_items)
-        ? json.subject_collection_items
-        : [];
-      chartUpdatedAt = json.subject_collection?.updated_at || "";
-    }
-
-    // 2) Secondary backup: Douban Book home modules JSON (embeds `book_hot_monthly`)
-    if (rawItems.length < 5) {
-      const modRes = await fetchWithTimeout(
-        "https://m.douban.com/rexxar/api/v2/book/modules?for_mobile=1",
-        2200,
+    // Run official monthly collection, home modules, and web chart IN PARALLEL (single round-trip, 3.8s cap)
+    const [colRes, modRes, chartRes] = await Promise.all([
+      fetchWithTimeout(
+        "https://m.douban.com/rexxar/api/v2/subject_collection/book_hot_monthly/items?start=0&count=10",
+        3800,
         {
           "User-Agent": MOBILE_SAFARI_UA,
           Referer: "https://m.douban.com/book/",
         }
-      ).catch(() => null);
-      if (modRes?.ok) {
-        const mj = (await modRes.json()) as {
-          modules?: Array<{
-            module_name?: string;
-            data?: {
-              selected_collections?: Array<{
-                id?: string;
-                updated_at?: string;
-                items?: DoubanBookRawItem[];
-              }>;
-            };
-          }>;
-        };
-        const selected = mj.modules?.find(
-          (m) => m.module_name === "book_selected_collections"
-        );
-        const monthly = selected?.data?.selected_collections?.find(
-          (c) => c.id === "book_hot_monthly"
-        );
-        if (monthly?.items && monthly.items.length >= 3) {
-          rawItems = monthly.items;
-          chartUpdatedAt = monthly.updated_at || chartUpdatedAt;
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetchWithTimeout(
+        "https://m.douban.com/rexxar/api/v2/book/modules?for_mobile=1",
+        3800,
+        {
+          "User-Agent": MOBILE_SAFARI_UA,
+          Referer: "https://m.douban.com/book/",
         }
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetchWithTimeout("https://book.douban.com/chart", 3800, {
+        Referer: "https://book.douban.com/",
+      })
+        .then((r) => (r.ok ? r.text() : ""))
+        .catch(() => ""),
+    ]);
+
+    if (colRes && Array.isArray(colRes.subject_collection_items)) {
+      rawItems = colRes.subject_collection_items as DoubanBookRawItem[];
+      chartUpdatedAt = colRes.subject_collection?.updated_at || "";
+    }
+
+    if (rawItems.length < 5 && modRes && Array.isArray(modRes.modules)) {
+      const selected = (
+        modRes.modules as Array<{
+          module_name?: string;
+          data?: {
+            selected_collections?: Array<{
+              id?: string;
+              updated_at?: string;
+              items?: DoubanBookRawItem[];
+            }>;
+          };
+        }>
+      ).find((m) => m.module_name === "book_selected_collections");
+      const monthly = selected?.data?.selected_collections?.find(
+        (c) => c.id === "book_hot_monthly"
+      );
+      if (monthly?.items && monthly.items.length >= 3) {
+        rawItems = monthly.items;
+        chartUpdatedAt = monthly.updated_at || chartUpdatedAt;
+      }
+    }
+
+    if (rawItems.length < 5 && chartRes) {
+      const parsedChart = parseDoubanBookChartHtml(chartRes);
+      if (parsedChart.length >= 3) {
+        rawItems = parsedChart;
       }
     }
 
     const topRaw = rawItems.filter((x) => x?.id && x?.title).slice(0, 10);
 
     if (topRaw.length >= 3) {
-      // Enrich top 8 books in parallel with authentic Douban intro & tags (fast 1.3s cap)
+      // Enrich top 6 books in parallel with authentic Douban intro & tags (2s cap)
       const detailList = await Promise.all(
         topRaw.map((item, idx) =>
-          idx < 8 && item.id ? fetchDoubanBookIntro(String(item.id)) : Promise.resolve(null)
+          idx < 6 && item.id ? fetchDoubanBookIntro(String(item.id)) : Promise.resolve(null)
         )
       );
 

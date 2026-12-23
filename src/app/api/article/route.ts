@@ -695,13 +695,14 @@ export async function GET(req: NextRequest) {
       lyrics,
     };
   }
-  // 1b. Douban Monthly Hot Book full detail via mobile Rexxar API
-  else if (category === "books" && url.includes("book.douban.com/subject/")) {
-    const bookId = url.match(/subject\/(\d+)/)?.[1];
+  // 1b. Douban Monthly Hot Book full detail via mobile Rexxar API (with related book coverage fallback)
+  else if (category === "books") {
+    const bookId = url.match(/book\.douban\.com\/subject\/(\d+)/)?.[1];
+    let resolvedBook = false;
     if (bookId) {
       try {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 2400);
+        const timer = setTimeout(() => controller.abort(), 3800);
         const res = await fetch(
           `https://m.douban.com/rexxar/api/v2/book/${bookId}`,
           {
@@ -747,17 +748,37 @@ export async function GET(req: NextRequest) {
             ...(introParas.length > 0 ? introParas : summary ? [summary] : []),
           ];
           const cover = b.pic?.large || b.cover_url || b.pic?.normal;
-          payload = {
-            ok: true,
-            mode: "full_article",
-            paragraphs,
-            images: cover ? [cover] : [],
-            sourceTitle: b.title || title || undefined,
-          };
+          if (paragraphs.length > 0) {
+            payload = {
+              ok: true,
+              mode: "full_article",
+              paragraphs,
+              images: cover ? [cover] : [],
+              sourceTitle: b.title || title || undefined,
+            };
+            resolvedBook = true;
+          }
         }
       } catch {
-        // fall through to summary fallback
+        // fall through to related stories
       }
+    }
+    if (!resolvedBook && title) {
+      const related = await fetchRelatedStories(`${title} 豆瓣 书评`, debugInfo);
+      const extracted =
+        related.length > 0 ? await extractFirstAccessibleRelated(related) : null;
+      payload = {
+        ok: true,
+        mode: extracted ? "full_article" : "topic_digest",
+        paragraphs:
+          extracted?.paragraphs && extracted.paragraphs.length > 0
+            ? extracted.paragraphs
+            : summary
+              ? [summary]
+              : related.map((r) => r.summary).filter(Boolean).slice(0, 3),
+        images: extracted?.images ?? [],
+        relatedStories: related,
+      };
     }
   }
   // 2. Hacker News discussion item (comments + target article body)
