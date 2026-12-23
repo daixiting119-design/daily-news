@@ -351,109 +351,6 @@ async function fetchHtmlWithCharset(url: string): Promise<string | null> {
   }
 }
 
-async function fetchBlueskyThreadDetail(
-  bskyUrl: string
-): Promise<ArticleDetailResponse | null> {
-  const m = bskyUrl.match(/bsky\.app\/profile\/([^/]+)\/post\/([^/?#]+)/);
-  if (!m) return null;
-  const handle = decodeURIComponent(m[1]);
-  const rkey = decodeURIComponent(m[2]);
-  const atUri = `at://${handle}/app.bsky.feed.post/${rkey}`;
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4000);
-  try {
-    const res = await fetch(
-      `https://public.api.bsky.app/xrpc/app.bsky.feed.getPostThread?uri=${encodeURIComponent(atUri)}&depth=1`,
-      { signal: controller.signal }
-    );
-    if (!res.ok) return null;
-
-    interface BskyImage {
-      fullsize?: string;
-      thumb?: string;
-    }
-    interface BskyNode {
-      post?: {
-        uri: string;
-        author?: { handle?: string; displayName?: string };
-        record?: { text?: string };
-        embed?: {
-          images?: BskyImage[];
-          media?: { images?: BskyImage[] };
-          external?: { uri?: string; title?: string; description?: string; thumb?: string };
-        };
-        likeCount?: number;
-        replyCount?: number;
-      };
-      replies?: Array<{ post?: BskyNode["post"] }>;
-    }
-
-    const json = (await res.json()) as { thread?: BskyNode };
-    const mainPost = json.thread?.post;
-    if (!mainPost) return null;
-
-    const fullText = (mainPost.record?.text ?? "").trim();
-    const rawParas = fullText
-      .split(/\n{1,}/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-
-    const images: string[] = [];
-    for (const img of mainPost.embed?.images ?? mainPost.embed?.media?.images ?? []) {
-      const src = img.fullsize || img.thumb;
-      if (src) images.push(src);
-    }
-    if (images.length === 0 && mainPost.embed?.external?.thumb) {
-      images.push(mainPost.embed.external.thumb);
-    }
-
-    const rawReplies = (json.thread?.replies ?? [])
-      .map((r) => r.post)
-      .filter((p): p is NonNullable<BskyNode["post"]> => Boolean(p?.record?.text?.trim()))
-      .sort((a, b) => (b.likeCount ?? 0) - (a.likeCount ?? 0))
-      .slice(0, 10);
-
-    const toTranslate = [...rawParas, ...rawReplies.map((r) => r.record!.text!.trim())];
-    const translated = await translateBatchToChinese(toTranslate);
-
-    const translatedParas = rawParas.map((orig, i) => translated[i] || orig);
-    const comments: GlobalHotComment[] = rawReplies.map((r, i) => {
-      const orig = r.record!.text!.trim();
-      const cn = translated[rawParas.length + i] || orig;
-      return {
-        id: `detail-c-${r.uri.split("/").pop() ?? i}`,
-        author: r.author?.displayName?.trim() || r.author?.handle || "用户",
-        text: cn,
-        originalText: orig,
-        score: r.likeCount ?? 0,
-        replyCount: r.replyCount ?? 0,
-      };
-    });
-
-    const ext = mainPost.embed?.external;
-    return {
-      ok: true,
-      mode: "social_thread",
-      paragraphs: translatedParas,
-      originalParagraphs: rawParas,
-      images,
-      comments,
-      externalCard:
-        ext?.title && ext?.uri
-          ? {
-              title: ext.title,
-              description: ext.description || "",
-              url: ext.uri,
-            }
-          : undefined,
-    };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 async function fetchNeteaseLyrics(neteaseId: string): Promise<string[]> {
   if (!/^\d+$/.test(neteaseId)) return [];
@@ -798,12 +695,7 @@ export async function GET(req: NextRequest) {
       lyrics,
     };
   }
-  // 2. Bluesky full social thread
-  else if (category === "global" && url.includes("bsky.app/profile/")) {
-    const thread = await fetchBlueskyThreadDetail(url);
-    if (thread) payload = thread;
-  }
-  // 2b. Hacker News discussion item (comments + target article body)
+  // 2. Hacker News discussion item (comments + target article body)
   else if (url.includes("news.ycombinator.com/item?id=")) {
     const hn = await fetchHackerNewsItemDetail(url, extractReadableFromUrl);
     if (hn) payload = hn;

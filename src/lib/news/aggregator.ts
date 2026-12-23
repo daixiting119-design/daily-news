@@ -1,8 +1,6 @@
 import { DailyFeedPayload } from "../types";
 import {
   getFallbackEconomyPolicies,
-  getFallbackGlobalHotTop3,
-  getFallbackGlobalVideos,
   getFallbackMoviesByType,
   getFallbackMusicReleases,
   getFallbackTechNews,
@@ -10,14 +8,12 @@ import {
 } from "./fallback";
 import {
   fetchEconomyPolicyNews,
-  fetchGlobalHotTop3,
   fetchMoviesDoubanTop5,
   fetchMusicNewReleases,
   fetchTechAiNews,
   fetchWeiboHotTop10,
 } from "./fetchers";
 import { getDailyPainting } from "./paintings";
-import { fetchGlobalTrendingVideos } from "./videosFetcher";
 
 interface CachedEntry {
   payload: DailyFeedPayload;
@@ -27,8 +23,6 @@ interface CachedEntry {
 export type LazySectionId =
   | "tech"
   | "weibo"
-  | "global"
-  | "videos"
   | "economy"
   | "music"
   | "movies";
@@ -208,16 +202,6 @@ export function getInstantOrCachedFeed(): {
         sourceStatus: "fallback",
         fetchedFrom: "微博热搜极速缓存",
       },
-      global: {
-        items: getFallbackGlobalHotTop3(),
-        sourceStatus: "fallback",
-        fetchedFrom: "全球热帖极速缓存（后台同步中）",
-      },
-      videos: {
-        items: getFallbackGlobalVideos(),
-        sourceStatus: "fallback",
-        fetchedFrom: "YouTube + Google 热搜极速缓存",
-      },
       economy: {
         items: getFallbackEconomyPolicies(ctx.iso),
         sourceStatus: "fallback",
@@ -268,8 +252,6 @@ export async function getCategorySection<K extends LazySectionId>(
       const fetchers: Record<LazySectionId, () => Promise<unknown>> = {
         tech: () => fetchTechAiNews(ctx.iso),
         weibo: () => fetchWeiboHotTop10(ctx.iso),
-        global: () => fetchGlobalHotTop3(),
-        videos: () => fetchGlobalTrendingVideos(),
         economy: () => fetchEconomyPolicyNews(ctx.iso),
         music: () => fetchMusicNewReleases(ctx.date, ctx.year),
         movies: () => fetchMoviesDoubanTop5(ctx.year, ctx.monthSlug, ctx.date),
@@ -366,12 +348,10 @@ export async function getDailyFeed(forceRefresh = false): Promise<DailyFeedPaylo
     return memoryCache.payload;
   }
 
-  const [techRes, weiboRes, globalRes, videosRes, economyRes, musicRes, moviesRes] =
+  const [techRes, weiboRes, economyRes, musicRes, moviesRes] =
     await Promise.all([
       getCategorySection("tech", forceRefresh),
       getCategorySection("weibo", forceRefresh),
-      getCategorySection("global", forceRefresh),
-      getCategorySection("videos", forceRefresh),
       getCategorySection("economy", forceRefresh),
       getCategorySection("music", forceRefresh),
       getCategorySection("movies", forceRefresh),
@@ -379,8 +359,6 @@ export async function getDailyFeed(forceRefresh = false): Promise<DailyFeedPaylo
 
   const tech = techRes.data;
   const weibo = weiboRes.data;
-  const global = globalRes.data;
-  const videos = videosRes.data;
   const economy = economyRes.data;
   const music = musicRes.data;
   const movies = moviesRes.data;
@@ -390,8 +368,6 @@ export async function getDailyFeed(forceRefresh = false): Promise<DailyFeedPaylo
   const liveCategoriesCount = [
     tech.sourceStatus,
     weibo.sourceStatus,
-    global.sourceStatus,
-    videos.sourceStatus,
     economy.sourceStatus,
     music.sourceStatus,
     movies.sourceStatus,
@@ -409,8 +385,6 @@ export async function getDailyFeed(forceRefresh = false): Promise<DailyFeedPaylo
     categories: {
       tech,
       weibo,
-      global,
-      videos,
       economy,
       music,
       movies,
@@ -450,18 +424,6 @@ export function buildDailyDigestMarkdown(feed: DailyFeedPayload): string {
         (item) =>
           `${item.rank}. ${item.hotTag ? `[${item.hotTag}] ` : ""}${item.title}（${item.category} · 热度 ${item.heat}）`
       ),
-    "",
-    "## 全球热帖 · 前三帖子与前三热评（中文）",
-    ...feed.categories.global.items.slice(0, 3).flatMap((post) => [
-      `${post.rank}. ${post.title}（${post.points} 赞 · ${post.commentCount} 评论）`,
-      ...post.topComments.slice(0, 3).map((c) => `   - @${c.author}：${c.text}`),
-    ]),
-    "",
-    "## 全球热门视频 · YouTube + Google 热搜",
-    ...feed.categories.videos.items.slice(0, 6).map(
-      (v) =>
-        `${v.rank}. ${v.title}（热词：${v.trendKeyword} · ${v.viewCount}）\n   ${v.highlightSummary}`
-    ),
     "",
     "## 国内经济 · 重要文件",
     ...feed.categories.economy.items

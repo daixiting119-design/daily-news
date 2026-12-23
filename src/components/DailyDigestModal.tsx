@@ -32,12 +32,6 @@ function buildClientDigestText(feed: DailyFeedPayload): string {
           `${item.rank}. ${item.hotTag ? `[${item.hotTag}] ` : ""}${item.title}（${item.category} · 热度 ${item.heat}）`
       ),
     "",
-    "【全球热帖 · 前三帖子与前三热评（中文）】",
-    ...feed.categories.global.items.slice(0, 3).flatMap((post) => [
-      `${post.rank}. ${post.title}（${post.points} 赞 · ${post.commentCount} 评论）`,
-      ...post.topComments.slice(0, 3).map((c) => `   - @${c.author}：${c.text}`),
-    ]),
-    "",
     "【国内经济 · 重要文件】",
     ...feed.categories.economy.items
       .slice(0, 5)

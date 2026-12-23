@@ -16,20 +16,6 @@ export const CATEGORY_LIST: CategoryMeta[] = [
     ruleBadge: "综合排名前 10",
   },
   {
-    id: "global",
-    name: "全球热帖",
-    shortName: "全球热帖 Top 3",
-    subtitle: "Bluesky 全站今日高赞前三帖与高赞前三神评（支持中英切换）",
-    ruleBadge: "前三热帖 + 前三神评",
-  },
-  {
-    id: "videos",
-    name: "全球热门视频",
-    shortName: "全球视频 · 热搜",
-    subtitle: "结合 YouTube 当日高播视频与 Google 全球热搜趋势，看清全球大众今天都在围观什么",
-    ruleBadge: "YouTube 热榜 + Google 热搜",
-  },
-  {
     id: "economy",
     name: "国内经济",
     shortName: "经济 · 重要文件",

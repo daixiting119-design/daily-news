@@ -12,8 +12,6 @@ export const dynamic = "force-dynamic";
 const VALID_SECTIONS = new Set<LazySectionId>([
   "tech",
   "weibo",
-  "global",
-  "videos",
   "economy",
   "music",
   "movies",

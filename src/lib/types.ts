@@ -1,8 +1,6 @@
 export type NewsCategoryId =
   | "tech"
   | "weibo"
-  | "global"
-  | "videos"
   | "economy"
   | "music"
   | "movies"
@@ -42,28 +40,6 @@ export interface WeiboHotItem {
   isLive: boolean;
 }
 
-export interface GlobalVideoItem {
-  id: string;
-  rank: number;
-  title: string;
-  originalTitle: string;
-  trendKeyword: string;
-  trendRegion: string;
-  searchHeat: string;
-  videoId: string;
-  channel: string;
-  viewCount: string;
-  duration: string;
-  publishedTime: string;
-  thumbnailUrl: string;
-  highlightSummary: string;
-  relatedNewsTitle?: string;
-  relatedNewsUrl?: string;
-  source: string;
-  url: string;
-  isLive: boolean;
-}
-
 export interface GlobalHotComment {
   id: string;
   author: string;
@@ -71,23 +47,6 @@ export interface GlobalHotComment {
   originalText?: string;
   score?: number;
   replyCount: number;
-}
-
-export interface GlobalHotPostItem {
-  id: string;
-  rank: number;
-  title: string;
-  originalTitle: string;
-  plainSummary: string;
-  subreddit?: string;
-  platform: "Bluesky" | "Reddit" | "Hacker News";
-  points: number;
-  commentCount: number;
-  author: string;
-  url: string;
-  discussionUrl: string;
-  topComments: GlobalHotComment[];
-  isLive: boolean;
 }
 
 export interface EconomyPolicyItem {
@@ -172,16 +131,6 @@ export interface DailyFeedPayload {
     };
     weibo: {
       items: WeiboHotItem[];
-      sourceStatus: SourceStatus;
-      fetchedFrom: string;
-    };
-    global: {
-      items: GlobalHotPostItem[];
-      sourceStatus: SourceStatus;
-      fetchedFrom: string;
-    };
-    videos: {
-      items: GlobalVideoItem[];
       sourceStatus: SourceStatus;
       fetchedFrom: string;
     };

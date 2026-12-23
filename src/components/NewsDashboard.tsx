@@ -26,12 +26,10 @@ import {
 } from "@/lib/detail";
 import {
   DailyFeedPayload,
-  GlobalVideoItem,
   MusicReleaseItem,
   NewsCategoryId,
 } from "@/lib/types";
 import { YoutubeEmbedPlayer } from "./YoutubeEmbedPlayer";
-import { GlobalHotSection } from "./sections/GlobalHotSection";
 import { TechAiSection } from "./sections/TechAiSection";
 import { WeiboHotSection } from "./sections/WeiboHotSection";
 
@@ -39,10 +37,6 @@ import { WeiboHotSection } from "./sections/WeiboHotSection";
 const DailyDigestModal = dynamic(
   () => import("./DailyDigestModal").then((m) => m.DailyDigestModal),
   { ssr: false }
-);
-const GlobalVideosSection = dynamic(
-  () => import("./sections/GlobalVideosSection").then((m) => m.GlobalVideosSection),
-  { ssr: true }
 );
 const EconomyPolicySection = dynamic(
   () => import("./sections/EconomyPolicySection").then((m) => m.EconomyPolicySection),
@@ -61,7 +55,7 @@ const AestheticsSection = dynamic(
   { ssr: true }
 );
 
-type LazySectionId = "tech" | "weibo" | "global" | "videos" | "economy" | "music" | "movies";
+type LazySectionId = "tech" | "weibo" | "economy" | "music" | "movies";
 type ActiveTab = "all" | NewsCategoryId | "bookmarks";
 
 interface SavedBookmark {
@@ -79,8 +73,6 @@ const LOADED_SECTIONS_KEY = "daily-news-pulse:loaded-sections";
 const ALL_LAZY_SECTIONS: LazySectionId[] = [
   "tech",
   "weibo",
-  "global",
-  "videos",
   "economy",
   "music",
   "movies",
@@ -90,8 +82,6 @@ function createEmptyLoadedMap(defaultVal: boolean): Record<LazySectionId, boolea
   return {
     tech: defaultVal,
     weibo: defaultVal,
-    global: defaultVal,
-    videos: defaultVal,
     economy: defaultVal,
     music: defaultVal,
     movies: defaultVal,
@@ -251,8 +241,6 @@ export function NewsDashboard({
             const liveCount = [
               nextCategories.tech.sourceStatus,
               nextCategories.weibo.sourceStatus,
-              nextCategories.global.sourceStatus,
-              nextCategories.videos.sourceStatus,
               nextCategories.economy.sourceStatus,
               nextCategories.music.sourceStatus,
               nextCategories.movies.sourceStatus,
@@ -318,7 +306,6 @@ export function NewsDashboard({
             const cached = JSON.parse(cachedRaw) as DailyFeedPayload;
             if (
               cached?.categories &&
-              cached.categories.videos &&
               cached.date === initialFeed.date
             ) {
               restoredFromDetailRef.current = true;
@@ -361,8 +348,6 @@ export function NewsDashboard({
       void loadSection("weibo");
       void loadSection("tech");
       prefetchTimer = setTimeout(() => {
-        void loadSection("global");
-        void loadSection("videos");
         void loadSection("economy");
         void loadSection("music");
         void loadSection("movies");
@@ -422,131 +407,6 @@ export function NewsDashboard({
       return next;
     });
   };
-
-  // Client-side Chinese translation hydration for Global Hot posts/comments (in case Worker IP hit translate rate limit)
-  const [translatedGlobal, setTranslatedGlobal] = useState<
-    Record<string, string>
-  >({});
-
-  useEffect(() => {
-    const hasCn = (s: string) => (s.match(/[\u4e00-\u9fff]/g) ?? []).length >= 3;
-    const needed: Array<{ key: string; text: string }> = [];
-
-    for (const post of feed.categories.global.items) {
-      if (!hasCn(post.title) && !translatedGlobal[post.id]) {
-        needed.push({ key: post.id, text: post.title });
-      }
-      const cleanSummaryBody = post.plainSummary.replace(/^来自\s+\S+：?/, "");
-      if (cleanSummaryBody && !hasCn(cleanSummaryBody) && !translatedGlobal[`${post.id}:sum`]) {
-        needed.push({ key: `${post.id}:sum`, text: cleanSummaryBody });
-      }
-      for (const c of post.topComments) {
-        if (!hasCn(c.text) && !translatedGlobal[c.id]) {
-          needed.push({ key: c.id, text: c.text });
-        }
-      }
-    }
-    for (const v of feed.categories.videos?.items ?? []) {
-      if (v.title && !hasCn(v.title) && !translatedGlobal[v.id]) {
-        needed.push({ key: v.id, text: v.title });
-      }
-      const cleanVideoSum = (v.highlightSummary || "").replace(/^看点摘要[:：]?\s*/, "");
-      if (cleanVideoSum && !hasCn(cleanVideoSum) && !translatedGlobal[`${v.id}:sum`]) {
-        needed.push({ key: `${v.id}:sum`, text: cleanVideoSum });
-      }
-    }
-    if (needed.length === 0) return;
-
-    let cancelled = false;
-
-    const translateViaGoogle = async (text: string): Promise<string | null> => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2500);
-      try {
-        const res = await fetch(
-          `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t&q=${encodeURIComponent(text.slice(0, 1500))}`,
-          { signal: controller.signal }
-        );
-        if (!res.ok) return null;
-        const data = await res.json();
-        if (Array.isArray(data?.[0])) {
-          const out = data[0]
-            .map((seg: unknown) => (Array.isArray(seg) ? String(seg[0] ?? "") : ""))
-            .join("")
-            .trim();
-          if (out && hasCn(out)) return out;
-        }
-      } catch {
-        // ignore
-      } finally {
-        clearTimeout(timer);
-      }
-      return null;
-    };
-
-    const translateViaMyMemory = async (text: string): Promise<string | null> => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 4000);
-      try {
-        const res = await fetch(
-          `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 350))}&langpair=en|zh-CN`,
-          { signal: controller.signal }
-        );
-        if (!res.ok) return null;
-        const j = (await res.json()) as {
-          responseStatus?: number;
-          responseData?: { translatedText?: string };
-        };
-        const out = j?.responseData?.translatedText?.trim();
-        if (out && j.responseStatus === 200 && hasCn(out)) return out;
-      } catch {
-        // ignore
-      } finally {
-        clearTimeout(timer);
-      }
-      return null;
-    };
-
-    (async () => {
-      const updates: Record<string, string> = {};
-      // 1) Try a single batched Google Translate request first (1 request total)
-      const sep = "\n|||\n";
-      const joined = needed.map((x) => x.text.replace(/\r?\n/g, " ")).join(sep);
-      let batchWorked = false;
-      if (joined.length <= 1500) {
-        const batchOut = await translateViaGoogle(joined);
-        if (batchOut) {
-          const parts = batchOut.split(/\s*\|\|\|\s*/);
-          if (parts.length === needed.length) {
-            needed.forEach((item, idx) => {
-              if (parts[idx]?.trim()) updates[item.key] = parts[idx].trim();
-            });
-            batchWorked = true;
-          }
-        }
-      }
-
-      // 2) Fast parallel fallback via MyMemory (works directly in mainland China browsers)
-      if (!batchWorked) {
-        await Promise.all(
-          needed.map(async (item) => {
-            const out =
-              (await translateViaMyMemory(item.text)) ??
-              (await translateViaGoogle(item.text));
-            if (out) updates[item.key] = out;
-          })
-        );
-      }
-
-      if (!cancelled && Object.keys(updates).length > 0) {
-        setTranslatedGlobal((prev) => ({ ...prev, ...updates }));
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [feed.categories.global.items, feed.categories.videos?.items, translatedGlobal]);
 
   const formatMmSs = (sec: number) => {
     const safe = Math.max(0, Math.floor(sec));
@@ -735,63 +595,6 @@ export function NewsDashboard({
         .includes(q)
     );
   }, [feed.categories.tech.items, q]);
-
-  const filteredGlobal = useMemo(() => {
-    const hydrated = feed.categories.global.items.map((post) => ({
-      ...post,
-      title: translatedGlobal[post.id] ?? post.title,
-      plainSummary: translatedGlobal[`${post.id}:sum`]
-        ? `来自 ${post.subreddit || post.platform}：${translatedGlobal[`${post.id}:sum`]}`
-        : post.plainSummary,
-      topComments: post.topComments.map((c) => ({
-        ...c,
-        text: translatedGlobal[c.id] ?? c.text,
-      })),
-    }));
-    if (!q) return hydrated;
-    return hydrated.filter((i) =>
-      `${i.title} ${i.originalTitle} ${i.plainSummary} ${i.topComments.map((c) => c.text).join(" ")}`
-        .toLowerCase()
-        .includes(q)
-    );
-  }, [feed.categories.global.items, translatedGlobal, q]);
-
-  const filteredVideos = useMemo(() => {
-    const raw = feed.categories.videos?.items ?? [];
-    const list = raw.map((v) => ({
-      ...v,
-      title: translatedGlobal[v.id] ?? v.title,
-      highlightSummary: translatedGlobal[`${v.id}:sum`] ?? v.highlightSummary,
-    }));
-    if (!q) return list;
-    return list.filter((v) =>
-      `${v.title} ${v.originalTitle} ${v.trendKeyword} ${v.highlightSummary} ${v.channel}`
-        .toLowerCase()
-        .includes(q)
-    );
-  }, [feed.categories.videos, translatedGlobal, q]);
-
-  const handlePlayVideo = (video: GlobalVideoItem) => {
-    audioRef.current?.pause();
-    setIsPlaying(false);
-    setNeteaseEmbedId(null);
-    setPlayerMode("youtube");
-    setYoutubeVideoId(video.videoId);
-    setPlayerSourceLabel(`${video.source} · ${video.viewCount}`);
-    setCurrentTrack({
-      id: video.id,
-      title: video.title,
-      artist: video.channel,
-      releaseType: "新单曲",
-      summary: video.highlightSummary,
-      genre: "全球热门视频",
-      releaseDate: video.publishedTime,
-      source: video.source,
-      url: video.url,
-      isLive: video.isLive,
-      youtubeVideoId: video.videoId,
-    });
-  };
 
   const filteredWeibo = useMemo(() => {
     if (!q) return feed.categories.weibo.items;
@@ -1095,50 +898,7 @@ export function NewsDashboard({
               </div>
             </div>
 
-            {/* Row 2 (Lazy-loaded via IntersectionObserver): Global Hot Top 3 */}
-            <LazySectionSlot
-              sectionId="global"
-              title="全球热帖"
-              isLoaded={loadedSections.global}
-              rows={3}
-              onVisible={loadSection}
-            >
-              <GlobalHotSection
-                items={filteredGlobal}
-                sourceStatus={feed.categories.global.sourceStatus}
-                fetchedFrom={feed.categories.global.fetchedFrom}
-                compact
-                bookmarks={bookmarkIds}
-                onToggleBookmark={toggleBookmark}
-                onViewAll={() => setActiveTab("global")}
-              />
-            </LazySectionSlot>
-
-            {/* Row 2b (Lazy-loaded): Global Trending Videos (YouTube + Google Trends) */}
-            <LazySectionSlot
-              sectionId="videos"
-              title="全球热门视频"
-              isLoaded={loadedSections.videos}
-              rows={3}
-              gridCols={3}
-              onVisible={loadSection}
-            >
-              <GlobalVideosSection
-                items={filteredVideos}
-                sourceStatus={feed.categories.videos?.sourceStatus ?? "fallback"}
-                fetchedFrom={
-                  feed.categories.videos?.fetchedFrom ?? "YouTube + Google 热搜"
-                }
-                compact
-                playingVideoId={playerMode === "youtube" ? youtubeVideoId : null}
-                onPlayVideo={handlePlayVideo}
-                bookmarks={bookmarkIds}
-                onToggleBookmark={toggleBookmark}
-                onViewAll={() => setActiveTab("videos")}
-              />
-            </LazySectionSlot>
-
-            {/* Row 3 (Lazy-loaded): Domestic Economy Policy Documents */}
+            {/* Row 2 (Lazy-loaded): Domestic Economy Policy Documents */}
             <LazySectionSlot
               sectionId="economy"
               title="国内经济"
@@ -1239,36 +999,6 @@ export function NewsDashboard({
             />
           ) : (
             <SectionSkeleton title="微博热搜" rows={6} />
-          ))}
-
-        {activeTab === "global" &&
-          (loadedSections.global ? (
-            <GlobalHotSection
-              items={filteredGlobal}
-              sourceStatus={feed.categories.global.sourceStatus}
-              fetchedFrom={feed.categories.global.fetchedFrom}
-              bookmarks={bookmarkIds}
-              onToggleBookmark={toggleBookmark}
-            />
-          ) : (
-            <SectionSkeleton title="全球热帖" rows={3} />
-          ))}
-
-        {activeTab === "videos" &&
-          (loadedSections.videos ? (
-            <GlobalVideosSection
-              items={filteredVideos}
-              sourceStatus={feed.categories.videos?.sourceStatus ?? "fallback"}
-              fetchedFrom={
-                feed.categories.videos?.fetchedFrom ?? "YouTube + Google 热搜"
-              }
-              playingVideoId={playerMode === "youtube" ? youtubeVideoId : null}
-              onPlayVideo={handlePlayVideo}
-              bookmarks={bookmarkIds}
-              onToggleBookmark={toggleBookmark}
-            />
-          ) : (
-            <SectionSkeleton title="全球热门视频" rows={6} gridCols={3} />
           ))}
 
         {activeTab === "economy" &&
@@ -1376,19 +1106,15 @@ export function NewsDashboard({
                         href={buildArticleDetailHref(
                           item.id.startsWith("wb-") || item.id.startsWith("weibo-")
                             ? "weibo"
-                            : item.id.startsWith("gh-")
-                              ? "global"
-                              : item.id.startsWith("vid-")
-                                ? "videos"
-                                : item.id.startsWith("eco-") || item.id.startsWith("econ-")
-                                  ? "economy"
-                                  : item.id.startsWith("music-")
-                                    ? "music"
-                                    : item.id.startsWith("movie-") || item.id.startsWith("an-") || item.id.startsWith("tv-")
-                                      ? "movies"
-                                      : item.id.startsWith("art-")
-                                        ? "aesthetics"
-                                        : "tech",
+                            : item.id.startsWith("eco-") || item.id.startsWith("econ-")
+                              ? "economy"
+                              : item.id.startsWith("music-")
+                                ? "music"
+                                : item.id.startsWith("movie-") || item.id.startsWith("an-") || item.id.startsWith("tv-")
+                                  ? "movies"
+                                  : item.id.startsWith("art-")
+                                    ? "aesthetics"
+                                    : "tech",
                           item.id,
                           {
                             title: item.title,
@@ -1406,19 +1132,15 @@ export function NewsDashboard({
                         href={buildArticleDetailHref(
                           item.id.startsWith("wb-") || item.id.startsWith("weibo-")
                             ? "weibo"
-                            : item.id.startsWith("gh-")
-                              ? "global"
-                              : item.id.startsWith("vid-")
-                                ? "videos"
-                                : item.id.startsWith("eco-") || item.id.startsWith("econ-")
-                                  ? "economy"
-                                  : item.id.startsWith("music-")
-                                    ? "music"
-                                    : item.id.startsWith("movie-") || item.id.startsWith("an-") || item.id.startsWith("tv-")
-                                      ? "movies"
-                                      : item.id.startsWith("art-")
-                                        ? "aesthetics"
-                                        : "tech",
+                            : item.id.startsWith("eco-") || item.id.startsWith("econ-")
+                              ? "economy"
+                              : item.id.startsWith("music-")
+                                ? "music"
+                                : item.id.startsWith("movie-") || item.id.startsWith("an-") || item.id.startsWith("tv-")
+                                  ? "movies"
+                                  : item.id.startsWith("art-")
+                                    ? "aesthetics"
+                                    : "tech",
                           item.id,
                           {
                             title: item.title,
@@ -1451,7 +1173,7 @@ export function NewsDashboard({
       <footer className="mx-auto mt-14 max-w-7xl border-t border-slate-200 px-4 pt-6 text-center text-xs text-slate-400 dark:border-slate-800 sm:px-6 lg:px-8">
         <p>每日速递 · DAILY PULSE — 运行于 Cloudflare Workers</p>
         <p className="mt-1">
-          科技前沿（中文简评） · 微博热搜前十 · 全球热帖前三 · 全球热门视频（YouTube + Google 热搜） · 国内经济文件 · 音乐新歌完整版 · 当月新上映豆瓣前五 · 审美积累每日名画
+          科技前沿（中文简评） · 微博热搜前十 · 国内经济文件 · 音乐新歌完整版 · 当月新上映豆瓣前五 · 审美积累每日名画
         </p>
       </footer>
 

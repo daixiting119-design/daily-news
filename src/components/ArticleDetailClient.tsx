@@ -26,8 +26,6 @@ import {
   DailyFeedPayload,
   EconomyPolicyItem,
   GlobalHotComment,
-  GlobalHotPostItem,
-  GlobalVideoItem,
   MovieMediaItem,
   MusicReleaseItem,
   NewsCategoryId,
@@ -73,8 +71,6 @@ const THEME_KEY = "daily-news-pulse:theme";
 const CATEGORY_LABELS: Record<NewsCategoryId, string> = {
   tech: "科技前沿",
   weibo: "微博热搜",
-  global: "全球热帖",
-  videos: "全球热门视频",
   economy: "国内经济",
   music: "音乐新声",
   movies: "当月影视",
@@ -170,8 +166,6 @@ export function ArticleDetailClient({
     (([
       "tech",
       "weibo",
-      "global",
-      "videos",
       "economy",
       "music",
       "movies",
@@ -183,8 +177,6 @@ export function ArticleDetailClient({
   const item = found?.item as
     | TechNewsItem
     | WeiboHotItem
-    | GlobalHotPostItem
-    | GlobalVideoItem
     | EconomyPolicyItem
     | MusicReleaseItem
     | MovieMediaItem
@@ -195,34 +187,26 @@ export function ArticleDetailClient({
   const resolvedTitle =
     (item && "title" in item ? item.title : "") || titleParam || "新闻详情";
   const resolvedUrl =
-    (item && "discussionUrl" in item
-      ? item.discussionUrl
-      : item && "relatedNewsUrl" in item && item.relatedNewsUrl
-        ? item.relatedNewsUrl
-        : item && "sourceUrl" in item
-          ? item.sourceUrl
-          : item && "url" in item
-            ? item.url
-            : "") || urlParam;
+    (item && "sourceUrl" in item
+      ? item.sourceUrl
+      : item && "url" in item
+        ? item.url
+        : "") || urlParam;
   const resolvedSource =
     (item && "source" in item
       ? item.source
-      : item && "platform" in item
-        ? item.platform
-        : item && "museum" in item
-          ? item.museum
-          : "") ||
+      : item && "museum" in item
+        ? item.museum
+        : "") ||
     sourceParam ||
     CATEGORY_LABELS[activeCategory];
 
   const resolvedSummary =
     item && "summary" in item
       ? item.summary
-      : item && "plainSummary" in item
-        ? item.plainSummary
-        : item && "story" in item
-          ? item.story
-          : "";
+      : item && "story" in item
+        ? item.story
+        : "";
 
   const neteaseId =
     activeCategory === "music" && item && "neteaseId" in item
@@ -244,10 +228,7 @@ export function ArticleDetailClient({
     const params = new URLSearchParams({
       c: activeCategory,
       id: idParam,
-      title:
-        activeCategory === "videos" && item && "trendKeyword" in item
-          ? item.trendKeyword || resolvedTitle
-          : resolvedTitle,
+      title: resolvedTitle,
     });
     if (resolvedUrl) params.set("url", resolvedUrl);
     if (resolvedSummary) params.set("summary", resolvedSummary.slice(0, 260));
@@ -443,36 +424,6 @@ export function ArticleDetailClient({
           }),
         }));
     }
-    if (activeCategory === "global") {
-      return feed.categories.global.items
-        .filter((x) => x.id !== idParam)
-        .slice(0, 3)
-        .map((x) => ({
-          id: x.id,
-          title: x.title,
-          meta: `${x.platform} · ${x.points} 赞`,
-          href: buildArticleDetailHref("global", x.id, {
-            title: x.title,
-            url: x.discussionUrl,
-            source: x.platform,
-          }),
-        }));
-    }
-    if (activeCategory === "videos") {
-      return (feed.categories.videos?.items ?? [])
-        .filter((x) => x.id !== idParam)
-        .slice(0, 4)
-        .map((x) => ({
-          id: x.id,
-          title: x.title,
-          meta: `${x.trendKeyword} · ${x.viewCount}`,
-          href: buildArticleDetailHref("videos", x.id, {
-            title: x.title,
-            url: x.relatedNewsUrl || x.url,
-            source: x.source,
-          }),
-        }));
-    }
     if (activeCategory === "economy") {
       return feed.categories.economy.items
         .filter((x) => x.id !== idParam)
@@ -508,17 +459,12 @@ export function ArticleDetailClient({
 
   const techItem = activeCategory === "tech" && item && "commentary" in item ? (item as TechNewsItem) : null;
   const weiboItem = activeCategory === "weibo" && item && "heat" in item ? (item as WeiboHotItem) : null;
-  const globalItem = activeCategory === "global" && item && "topComments" in item ? (item as GlobalHotPostItem) : null;
-  const videoItem = activeCategory === "videos" && item && "videoId" in item ? (item as GlobalVideoItem) : null;
   const econItem = activeCategory === "economy" && item && "authority" in item ? (item as EconomyPolicyItem) : null;
   const movieItem = activeCategory === "movies" && item && "doubanScore" in item ? (item as MovieMediaItem) : null;
   const musicItem = activeCategory === "music" && item && "artist" in item ? (item as MusicReleaseItem) : null;
   const artItem = activeCategory === "aesthetics" && item && "museum" in item ? (item as AestheticPaintingItem) : null;
 
-  const detailComments: GlobalHotComment[] =
-    articleData?.comments && articleData.comments.length > 0
-      ? articleData.comments
-      : globalItem?.topComments ?? [];
+  const detailComments: GlobalHotComment[] = articleData?.comments ?? [];
 
   const bodyParagraphs =
     articleData?.paragraphs && articleData.paragraphs.length > 0
@@ -625,11 +571,7 @@ export function ArticleDetailClient({
 
         {/* Headline */}
         <h1 className="mt-3 text-2xl font-bold leading-snug tracking-tight text-slate-950 dark:text-white sm:text-3xl">
-          {showOriginal && globalItem?.originalTitle
-            ? globalItem.originalTitle
-            : movieItem
-              ? `《${resolvedTitle}》`
-              : resolvedTitle}
+          {movieItem ? `《${resolvedTitle}》` : resolvedTitle}
         </h1>
 
         {/* Sub-metadata Hairline Bar */}
@@ -638,14 +580,6 @@ export function ArticleDetailClient({
             <span>来源：{resolvedSource}</span>
             <span>·</span>
             <span>{feed.displayDate}</span>
-            {globalItem && (
-              <>
-                <span>·</span>
-                <span className="font-mono">
-                  {globalItem.points.toLocaleString()} 赞 · {globalItem.commentCount} 评
-                </span>
-              </>
-            )}
             {movieItem && (
               <>
                 <span>·</span>
@@ -656,8 +590,7 @@ export function ArticleDetailClient({
             )}
           </div>
 
-          {(globalItem ||
-            articleData?.originalParagraphs?.length ||
+          {(articleData?.originalParagraphs?.length ||
             detailComments.some((c) => Boolean(c.originalText))) && (
             <button
               type="button"
@@ -683,52 +616,6 @@ export function ArticleDetailClient({
             <p className="mt-1.5 text-sm leading-relaxed text-slate-800 dark:text-slate-200">
               {techItem.commentary}
             </p>
-          </section>
-        )}
-
-          {globalItem?.plainSummary && (
-          <section className="mt-6 border-l-2 border-[#c8102e] bg-slate-50 px-4 py-3.5 dark:bg-slate-900/70">
-            <h2 className="text-xs font-bold tracking-wider text-[#c8102e] uppercase dark:text-red-400">
-              帖子信息与导读
-            </h2>
-            <p className="mt-1.5 text-sm leading-relaxed text-slate-800 dark:text-slate-200">
-              {globalItem.plainSummary}
-            </p>
-          </section>
-        )}
-
-        {videoItem && (
-          <section className="mt-6 space-y-4">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="bg-slate-900 px-2 py-0.5 font-semibold text-white dark:bg-slate-200 dark:text-slate-950">
-                {videoItem.trendRegion}
-              </span>
-              <span className="border border-[#c8102e] px-2 py-0.5 font-semibold text-[#c8102e] dark:text-red-400">
-                热搜关键词：{videoItem.trendKeyword} · {videoItem.searchHeat}
-              </span>
-              <span className="font-mono text-slate-500">
-                {videoItem.channel} · {videoItem.viewCount} · {videoItem.duration}
-              </span>
-            </div>
-
-            <div className="overflow-hidden border border-slate-200 bg-black dark:border-slate-800">
-              <YoutubeEmbedPlayer
-                videoId={videoItem.videoId}
-                title={videoItem.title}
-                autoplay={false}
-              />
-            </div>
-
-            {videoItem.highlightSummary && (
-              <div className="border-l-2 border-[#c8102e] bg-slate-50 px-4 py-3.5 dark:bg-slate-900/70">
-                <h2 className="text-xs font-bold tracking-wider text-[#c8102e] uppercase dark:text-red-400">
-                  视频与热词看点摘要
-                </h2>
-                <p className="mt-1.5 text-sm leading-relaxed text-slate-800 dark:text-slate-200">
-                  {videoItem.highlightSummary}
-                </p>
-              </div>
-            )}
           </section>
         )}
 
