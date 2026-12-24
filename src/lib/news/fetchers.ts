@@ -1019,7 +1019,7 @@ function parseBookMeta(raw: DoubanBookRawItem): {
 
 async function fetchDoubanBookIntro(
   bookId: string
-): Promise<{ intro?: string; tags?: string[] } | null> {
+): Promise<{ intro?: string; tags?: string[]; ratingValue?: number; ratingCount?: number } | null> {
   try {
     const res = await fetchWithTimeout(
       `https://m.douban.com/rexxar/api/v2/book/${bookId}`,
@@ -1032,6 +1032,7 @@ async function fetchDoubanBookIntro(
     if (!res.ok) return null;
     const j = (await res.json()) as {
       intro?: string;
+      rating?: { value?: number; count?: number };
       tags?: Array<{ name?: string } | string>;
     };
     const intro = (j.intro || "").replace(/\s+/g, " ").trim();
@@ -1039,7 +1040,12 @@ async function fetchDoubanBookIntro(
       .map((t) => (typeof t === "string" ? t : t?.name || ""))
       .filter(Boolean)
       .slice(0, 3);
-    return { intro: intro || undefined, tags };
+    return {
+      intro: intro || undefined,
+      tags,
+      ratingValue: j.rating?.value,
+      ratingCount: j.rating?.count,
+    };
   } catch {
     return null;
   }
@@ -1057,19 +1063,38 @@ function parseDoubanBookChartHtml(html: string): DoubanBookRawItem[] {
     if (seen.has(id)) continue;
     seen.add(id);
     const title = stripHtml(titleMatch[1]).trim();
-    const cover = li.match(/<img[^>]+src="([^"]+)"/i)?.[1] || "";
+    const rawCover = li.match(/<img[^>]+src="([^"]+)"/i)?.[1] || "";
+    const cover = rawCover.replace(/\/view\/subject\/s\/public\//, "/view/subject/l/public/");
     const infoMatch = li.match(/<p class="subject-abstract[^"]*">([\s\S]*?)<\/p>/i);
-    const info = infoMatch?.[1] ? stripHtml(infoMatch[1]).trim() : "";
-    const rateMatch = li.match(/class="font-small color-red[^"]*">([\d.]+)<\/span>/i);
-    const countMatch = li.match(/\((\d+)人评价\)/);
+    const abstractText = infoMatch?.[1] ? stripHtml(infoMatch[1]).trim() : "";
+    const absParts = abstractText.split("/").map((p) => p.trim()).filter(Boolean);
+    const author = absParts[0] ? [absParts[0]] : undefined;
+    const pubdate = absParts[1] ? [absParts[1]] : undefined;
+    const press = absParts[2] ? [absParts[2]] : undefined;
+
+    const ratingBlock = li.match(/subject-rating[\s\S]*?<\/p>/i)?.[0] || li;
+    const rateMatch = ratingBlock.match(
+      /<span[^>]*class="[^"]*font-small[^"]*"[^>]*>\s*([\d.]+)\s*<\/span>/i
+    );
+    const countMatch = ratingBlock.match(/\((\d+)人评价\)/);
     const score = rateMatch?.[1] ? Number.parseFloat(rateMatch[1]) : 0;
     const count = countMatch?.[1] ? Number.parseInt(countMatch[1], 10) : 0;
+    const trendUp = /class="trend\s+up"/i.test(li);
+    const trendDown = /class="trend\s+down"/i.test(li);
+    const isNew = /class="trend\s+new"/i.test(li);
+
     out.push({
       id,
       title,
-      info,
+      author,
+      pubdate,
+      press,
+      card_subtitle: abstractText,
       rating: { value: Number.isFinite(score) ? score : 0, count },
       cover_url: cover,
+      trend_up: trendUp,
+      trend_down: trendDown,
+      is_new: isNew,
     });
     if (out.length >= 10) break;
   }
@@ -1162,9 +1187,10 @@ export async function fetchMonthlyHotBooks(monthSlug: string): Promise<{
       const items: BookHotItem[] = topRaw.map((raw, idx) => {
         const id = String(raw.id);
         const meta = parseBookMeta(raw);
-        const score = Number((raw.rating?.value ?? 0).toFixed(1));
-        const ratingCount = raw.rating?.count ?? 0;
         const detail = detailList[idx];
+        const rawScore = raw.rating?.value || detail?.ratingValue || 0;
+        const score = Number(rawScore.toFixed(1));
+        const ratingCount = raw.rating?.count || detail?.ratingCount || 0;
         const trend: BookHotItem["trend"] = raw.is_new
           ? "new"
           : raw.trend_up
